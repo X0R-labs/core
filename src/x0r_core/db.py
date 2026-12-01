@@ -40,7 +40,7 @@ async def get_session() -> AsyncIterator[AsyncSession]:
 _ADDED_COLUMNS = {
     "policy_decisions": (
         "tool_call_id", "caller_subject", "policy_digest", "policy_revision",
-        "source", "decision_key", "decided_at",
+        "source", "decision_key", "decided_at", "prev_hash", "row_hash",
     ),
 }
 _ADDED_INDEXES = {
@@ -113,7 +113,7 @@ def _add_missing_columns(sync_conn) -> None:
         # Rows from before ``source`` existed were all made by Core runs.
         sync_conn.execute(text(
             "UPDATE policy_decisions SET source = 'core' "
-            "WHERE source IS NULL AND decision_key IS NULL"
+            "WHERE source IS NULL AND decision_key IS NULL AND row_hash IS NULL"
         ))
 
 

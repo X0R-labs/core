@@ -7,9 +7,12 @@ from functools import partial
 from pathlib import Path
 
 import typer
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import get_settings
 from .db import dispose_db, get_session_factory, init_db
+from .decision_chain import push_anchor, read_anchors, verify_workspace, write_anchor
 from .models import Agent, ApiKey, EvalCase, EvalSuite, Workspace
 from .security import generate_key
 from .services import ingest as ingest_service
@@ -99,6 +102,91 @@ def security_demo() -> None:
     from .security_demo import run_isolated
 
     run_isolated()
+
+
+async def _log_workspaces(session: AsyncSession, workspace: str | None) -> list[str]:
+    query = select(Workspace.id).order_by(Workspace.id)
+    if workspace is not None:
+        query = query.where(Workspace.id == workspace)
+    ids = list(await session.scalars(query))
+    if workspace is not None and not ids:
+        raise ValueError(f"Unknown workspace {workspace}")
+    return ids
+
+
+@app.command("anchor-log")
+def anchor_log(
+    workspace: str | None = typer.Option(None, "--workspace"),
+    out: Path | None = typer.Option(None, "--out"),
+) -> None:
+    """Sign the current decision log heads."""
+    async def run() -> None:
+        try:
+            if not get_settings().anchor_key_bytes:
+                raise ValueError("X0R_ANCHOR_KEY is unset")
+            await init_db()
+            anchors = []
+            async with get_session_factory()() as session:
+                for workspace_id in await _log_workspaces(session, workspace):
+                    anchor = await write_anchor(session, workspace_id)
+                    if anchor is not None:
+                        anchors.append(anchor)
+                    await session.commit()
+            if not anchors:
+                raise ValueError("No hashed decisions to anchor")
+            for anchor in anchors:
+                await push_anchor(anchor)
+            if out is not None:
+                payload = anchors[0] if len(anchors) == 1 else anchors
+                out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+            typer.echo(f"Wrote {len(anchors)} decision anchor(s).")
+        finally:
+            await dispose_db()
+
+    try:
+        asyncio.run(run())
+    except (OSError, ValueError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+
+
+@app.command("verify-log")
+def verify_log(
+    workspace: str | None = typer.Option(None, "--workspace"),
+    anchor: Path | None = typer.Option(None, "--anchor"),
+) -> None:
+    """Verify the decision chains and their anchors."""
+    async def run() -> None:
+        try:
+            external = {}
+            if anchor is not None:
+                external = read_anchors(json.loads(anchor.read_text(encoding="utf-8")))
+            if not get_settings().anchor_key_bytes:
+                typer.echo("X0R_ANCHOR_KEY is unset. Anchor signatures cannot be checked.")
+            await init_db()
+            async with get_session_factory()() as session:
+                ids = await _log_workspaces(session, workspace)
+                if workspace is None:
+                    ids = sorted(set(ids) | external.keys())
+                elif external and workspace not in external:
+                    raise ValueError(f"No anchor in file for {workspace}")
+                for workspace_id in ids:
+                    count, signed = await verify_workspace(
+                        session, workspace_id, external.get(workspace_id),
+                    )
+                    status = "anchor verified" if signed else "no verified anchor"
+                    typer.echo(f"{workspace_id}: {count} hashed row(s), {status}.")
+                if not ids:
+                    typer.echo("No workspaces to verify.")
+        finally:
+            await dispose_db()
+
+    try:
+        asyncio.run(run())
+    except (OSError, ValueError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+
 
 BANNER = r"""
   __  __  ___  ____      ____

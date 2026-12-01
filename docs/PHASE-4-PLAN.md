@@ -1,6 +1,6 @@
 # Phase 4 plan: connectors, shared policy, trustworthy log
 
-4a through 4d are done. 4e through 4h are planned. This plan breaks
+4a through 4e are done. 4f through 4h are planned. This plan breaks
 phase 4 of [GATEWAY-PLAN.md](GATEWAY-PLAN.md) into pieces that can land as separate pull
 requests.
 
@@ -32,7 +32,7 @@ flowchart LR
 | 4b (done) | Policy as a file, decision sink | One policy for Core, SDK and connectors, and one place to see every decision | M |
 | 4c (done) | MCP guard proxy | Checks at the moment a tool actually runs. Works with any MCP client | M |
 | 4d | LiteLLM connector (done) | For teams that already route through LiteLLM | S |
-| 4e | Hash-chained decision log | Makes edits and deletions detectable | S |
+| 4e (done) | Hash-chained decision log | Makes edits and deletions detectable | S |
 | 4f | Retention and redaction | What buyers ask about once the log holds real data | S |
 | 4g | Key control | Uses the LiteLLM gateway and MCP proxy to check calls from managed devices | M |
 | 4h | AI access inventory | Shows which AI apps can reach company data and lets admins revoke access | L |
@@ -174,27 +174,25 @@ Implemented in the LiteLLM guardrail, with an [example proxy config](../examples
 and a CI matrix for LiteLLM 1.110.4 and 1.111.0. The hook tests exercise denial and
 decision recording using LiteLLM chat responses.
 
-### 4e. Hash-chained decision log
+### 4e. Hash-chained decision log (implemented)
 
 - New columns: `prev_hash` and `row_hash`, where
-  `row_hash = sha256(prev_hash + canonical JSON of the row)`. There is one chain per
+  `row_hash = sha256(decoded previous hash + canonical JSON of the row)`. There is one chain per
   workspace.
 - Every decision insert, from every writer, first takes a per-workspace lock in the same
   transaction: `pg_advisory_xact_lock` on the workspace on Postgres, and the database's
   single writer on SQLite. It then reads the head and appends. Two writers can't both
   extend the same head, so the chain never forks. (The lock Core takes today is only
   for schema setup. This adds a new one.)
-- **Anchors.** A chain alone can't catch two things: the newest rows being deleted, or
-  someone with database access recomputing every hash after an edit. So Core
-  periodically writes an anchor: the head hash, row count and time, signed with a
-  server key kept outside the database. It can also push each anchor to a place the
-  customer controls (a webhook or a bucket).
+- **Anchors.** The chain needs a signed record of its head to detect tail deletions
+  and rewrites. With `X0R_ANCHOR_KEY` set, Core signs the head hash, row count, and
+  time at genesis and on demand with `x0r anchor-log`. Export anchors to a file or
+  send them to a webhook controlled by the customer.
 - `x0r verify-log [--workspace ws_...] [--anchor file]` walks the chain and checks it
   against the latest anchor, or one you give it. It reports the first broken row, or
   "rows missing after the anchor".
-- Honest claim: this detects edits and deletions by anyone who doesn't also have the
-  anchor key and access to the anchors stored elsewhere. It isn't proof against someone
-  who controls both.
+- An independently stored anchor detects changes to the decisions it covers as long
+  as the signing key and the saved anchor stay under the customer's control.
 - Rollout: the columns start nullable, and rows written before the upgrade stay
   unchained. The chain starts at the first hashed row, recorded as a "genesis" anchor.
   Core runs as one service, so an upgrade replaces every writer at once. If several

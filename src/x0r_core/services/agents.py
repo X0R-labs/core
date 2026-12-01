@@ -7,6 +7,7 @@ from time import perf_counter
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..decision_chain import append_decisions, schedule_anchor_push
 from ..guard import Caller, HookContext, load_policy_text
 from ..models import Agent, PolicyDecision, Run, Workspace, utcnow
 from ..policy import (
@@ -160,7 +161,7 @@ async def run_agent(
                     "caller_subject": caller.subject if caller else None,
                     "policy_digest": policy_digest, "policy_revision": policy_revision,
                 })
-                session.add(PolicyDecision(
+                row = PolicyDecision(
                     workspace_id=workspace.id, run_id=run.id, agent_id=agent.id,
                     tool=call.name[:120],
                     tool_call_id=policy_tool_call_id(call.id) if call.id else None,
@@ -168,7 +169,7 @@ async def run_agent(
                     allowed=decision.allowed, reason=decision.reason,
                     policy_version=POLICY_VERSION, policy_digest=policy_digest,
                     policy_revision=policy_revision, source="core", decided_at=utcnow(),
-                ))
+                )
                 # Commit before the handler runs, so the decision survives even if the
                 # process dies mid-action. This also commits the run as "running", along
                 # with any other pending work in this session.
@@ -176,6 +177,7 @@ async def run_agent(
                 run.prompt_tokens = totals.prompt_tokens
                 run.completion_tokens = totals.completion_tokens
                 try:
+                    _, anchor = await append_decisions(session, workspace.id, [row])
                     await session.commit()
                 except Exception as exc:
                     await session.rollback()
@@ -194,6 +196,7 @@ async def run_agent(
                                            exc_info=True)
                             await session.rollback()
                     raise DecisionNotSaved(run_id if run_saved else None) from exc
+                schedule_anchor_push(anchor)
                 run_saved = True
                 if not decision.allowed:
                     outcome = "blocked"

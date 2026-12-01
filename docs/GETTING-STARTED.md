@@ -198,6 +198,26 @@ A sink failure withholds the reply. The corresponding `litellm_params` settings 
 `policy_file`, `on_denied`, `caller_key`, `audience`, `decision_log`, `core_url`, and
 `api_key`. Explicit settings take precedence over the environment.
 
+## Checking the decision log
+
+Set `X0R_ANCHOR_KEY` on Core and where you run the CLI to the same base64url-encoded
+secret of at least 32 bytes. Core signs a genesis anchor with the first chained decision
+in each workspace. Set `X0R_ANCHOR_WEBHOOK_URL` to send anchors to an HTTPS endpoint
+you control (HTTP is allowed on localhost).
+
+```sh
+x0r anchor-log --workspace ws_... --out anchor.json
+x0r verify-log --workspace ws_... --anchor anchor.json
+```
+
+Run `anchor-log` periodically and keep the exported anchors outside the database.
+Without `--anchor`, verification uses the latest anchor in the database. Omitting
+`--workspace` checks or anchors all workspaces. With no key configured, Core still
+chains decisions and verification reports that it cannot check anchor signatures.
+
+An independently stored anchor detects changes to the decisions it covers as long as
+the signing key and the saved anchor stay under your control.
+
 ## Releasing
 
 1. In GitHub, create the `pypi` environment under **Settings → Environments**.
