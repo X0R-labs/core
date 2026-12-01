@@ -10,11 +10,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
 from sqlalchemy import delete, func, select, text, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 
 from ..config import get_settings
+from ..decision_chain import append_decisions, lock_workspace, schedule_anchor_push
 from ..deps import ApiKeyDep, SessionDep, WorkspaceDep, require_bootstrap
 from ..guard import (
     CallerTokenError,
@@ -521,16 +520,8 @@ async def put_policy(payload: WorkspacePolicyIn, session: SessionDep, workspace:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     workspace_id = workspace.id
-    dialect = session.get_bind().dialect.name
     for attempt in range(3):
-        if dialect == "postgresql":
-            await session.execute(
-                text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
-                {"k": f"workspace-policy|{workspace_id}"},
-            )
-        elif dialect == "sqlite":
-            # Take SQLite's writer lock via the pending API key update before reading.
-            await session.flush()
+        await lock_workspace(session, workspace_id)
         current = await current_workspace_policy(session, workspace_id)
         if current is not None and current.digest == policy.digest:
             await session.commit()
@@ -539,12 +530,13 @@ async def put_policy(payload: WorkspacePolicyIn, session: SessionDep, workspace:
         uploaded = WorkspacePolicy(workspace_id=workspace_id, revision=revision,
                                    digest=policy.digest, source=payload.policy)
         session.add(uploaded)
-        # Decisions posted before Core knew this file get its revision now.
+        # Legacy decisions can still be backfilled. Chained rows keep their original fields.
         await session.execute(
             update(PolicyDecision)
             .where(PolicyDecision.workspace_id == workspace_id,
                    PolicyDecision.policy_digest == policy.digest,
-                   PolicyDecision.policy_revision.is_(None))
+                   PolicyDecision.policy_revision.is_(None),
+                   PolicyDecision.row_hash.is_(None))
             .values(policy_revision=revision)
         )
         try:
@@ -573,39 +565,25 @@ async def post_policy_decisions(
         return PolicyDecisionsStored(stored=0, duplicates=0)
 
     workspace_id = workspace.id
-    dialect = session.get_bind().dialect.name
-    if dialect == "sqlite":
-        await session.flush()
-
-    digests = {item.policy_digest for item in payload.decisions if item.policy_digest}
-    revisions = dict((await session.execute(
-        select(WorkspacePolicy.digest, func.max(WorkspacePolicy.revision))
-        .where(WorkspacePolicy.workspace_id == workspace_id, WorkspacePolicy.digest.in_(digests))
-        .group_by(WorkspacePolicy.digest)
-    )).all())
-    rows = []
-    # Acquire conflicting keys in the same order across batches.
-    for item in sorted(payload.decisions, key=lambda item: item.decision_id):
-        rows.append({
-            "workspace_id": workspace_id,
-            "source": item.source,
-            "decision_key": str(item.decision_id),
-            "tool": item.tool,
-            "tool_call_id": policy_tool_call_id(item.tool_call_id) if item.tool_call_id else None,
-            "allowed": item.allowed,
-            "reason": item.reason,
-            "caller_subject": item.caller_subject,
-            "policy_version": item.policy_version,
-            "policy_digest": item.policy_digest,
-            "policy_revision": revisions.get(item.policy_digest),
-            "decided_at": item.decided_at,
-        })
-    insert = pg_insert if dialect == "postgresql" else sqlite_insert
-    statement = insert(PolicyDecision).values(rows).on_conflict_do_nothing(
-        index_elements=["workspace_id", "decision_key"],
-    ).returning(PolicyDecision.id)
-    stored = len((await session.scalars(statement)).all())
+    rows = [
+        PolicyDecision(
+            workspace_id=workspace_id,
+            source=item.source,
+            decision_key=str(item.decision_id),
+            tool=item.tool,
+            tool_call_id=policy_tool_call_id(item.tool_call_id) if item.tool_call_id else None,
+            allowed=item.allowed,
+            reason=item.reason,
+            caller_subject=item.caller_subject,
+            policy_version=item.policy_version,
+            policy_digest=item.policy_digest,
+            decided_at=item.decided_at,
+        )
+        for item in sorted(payload.decisions, key=lambda item: item.decision_id)
+    ]
+    stored, anchor = await append_decisions(session, workspace_id, rows)
     await session.commit()
+    schedule_anchor_push(anchor)
     return PolicyDecisionsStored(stored=stored, duplicates=len(rows) - stored)
 
 
@@ -625,12 +603,21 @@ async def list_policy_decisions(
         query = query.where(PolicyDecision.allowed == allowed)
     if run_id is not None:
         query = query.where(PolicyDecision.run_id == run_id)
-    rows = (
-        await session.execute(
-            query.order_by(PolicyDecision.created_at.desc(), PolicyDecision.id.desc()).limit(limit)
-        )
-    ).scalars()
-    return list(rows)
+    # Resolve late policy uploads in the response without changing the decision.
+    first_revision = (
+        select(func.min(WorkspacePolicy.revision))
+        .where(WorkspacePolicy.workspace_id == PolicyDecision.workspace_id,
+               WorkspacePolicy.digest == PolicyDecision.policy_digest)
+        .correlate(PolicyDecision).scalar_subquery()
+    )
+    rows = await session.execute(
+        query.add_columns(func.coalesce(PolicyDecision.policy_revision, first_revision))
+        .order_by(PolicyDecision.created_at.desc(), PolicyDecision.id.desc()).limit(limit)
+    )
+    return [
+        PolicyDecisionOut.model_validate(row).model_copy(update={"policy_revision": revision})
+        for row, revision in rows
+    ]
 
 
 @router.get("/runs/{run_id}", response_model=RunOut)

@@ -198,6 +198,34 @@ A sink failure withholds the reply. The corresponding `litellm_params` settings 
 `policy_file`, `on_denied`, `caller_key`, `audience`, `decision_log`, `core_url`, and
 `api_key`. Explicit settings take precedence over the environment.
 
+## Checking the decision log
+
+Set `X0R_ANCHOR_KEY` on Core and where you run the CLI to the same base64url-encoded
+secret of at least 32 bytes. Core signs a genesis anchor with the first chained decision
+in each workspace. Set `X0R_ANCHOR_WEBHOOK_URL` to send anchors to an HTTPS endpoint
+you control (HTTP is allowed on localhost).
+For key rotation, list old keys in `X0R_ANCHOR_PREVIOUS_KEYS`, comma-separated with the same encoding and minimum length. Only `X0R_ANCHOR_KEY` signs new anchors.
+
+```sh
+x0r anchor-log --workspace ws_... --out anchor.json
+x0r verify-log --workspace ws_... --anchor anchor.json
+```
+
+Core's genesis webhook delivery is best-effort. It logs a failed delivery and the
+request can still succeed. Run `anchor-log` periodically. If webhook delivery fails,
+the command names the affected workspaces and exits 1. Their anchors are saved in the
+database. Keep an exported anchor outside the database even when using a webhook.
+
+Without `--anchor`, verification uses the latest anchor in the database. To detect a
+full rewrite, pass an independently stored export or webhook copy to `--anchor`. It
+protects the chained decisions it covers and the count of earlier, unhashed rows.
+Omitting `--workspace` checks or anchors all workspaces. Without a verification key,
+`verify-log` checks only internal consistency. Someone who can write to the database
+can rewrite the chain and pass that check.
+
+Upgrade all Core writers at once. During a rolling upgrade, an old writer can append
+an unhashed row after genesis, which `verify-log` reports as a break.
+
 ## Releasing
 
 1. In GitHub, create the `pypi` environment under **Settings → Environments**.

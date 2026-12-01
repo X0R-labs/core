@@ -63,7 +63,7 @@ See the [Phase 4 plan](docs/PHASE-4-PLAN.md).
 - [x] 4c. MCP guard proxy (follow-ups include standalone HTTP GET events, per-request
   caller tokens and a security-demo scenario)
 - [x] 4d. [LiteLLM connector](docs/GETTING-STARTED.md#teams-using-litellm)
-- [ ] 4e. Hash-chained decision log (planned)
+- [x] 4e. [Hash-chained decision log](docs/GETTING-STARTED.md#checking-the-decision-log)
 - [ ] 4f. Retention and redaction (planned)
 - [ ] 4g. Key control (planned)
 - [ ] 4h. AI access inventory (planned)
