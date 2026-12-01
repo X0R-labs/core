@@ -185,23 +185,28 @@ decision recording using LiteLLM chat responses.
   extend the same head, so the chain never forks. (The lock Core takes today is only
   for schema setup. This adds a new one.)
 - **Anchors.** The chain needs a signed record of its head to detect tail deletions
-  and rewrites. With `X0R_ANCHOR_KEY` set, Core signs the head hash, row count, and
-  time at genesis and on demand with `x0r anchor-log`. Export anchors to a file or
-  send them to a webhook controlled by the customer.
+  and rewrites. With `X0R_ANCHOR_KEY` set, Core signs the head hash, hashed row count,
+  count of unhashed rows before genesis, and time at genesis and on demand with
+  `x0r anchor-log`. Core's genesis webhook delivery is best-effort and failures are
+  logged. If webhook delivery fails, `anchor-log` names the workspaces and exits 1.
+  The anchors are saved in the database. Keep an exported anchor outside the database
+  even when using a webhook.
+- `X0R_ANCHOR_PREVIOUS_KEYS` accepts comma-separated old keys with the same encoding and minimum length for verification. Only the current key signs new anchors.
 - `x0r verify-log [--workspace ws_...] [--anchor file]` walks the chain and checks it
   against the latest anchor, or one you give it. It reports the first broken row, or
-  "rows missing after the anchor".
+  "rows missing after the anchor". Without a verification key it checks only internal
+  consistency, so someone with database write access can rewrite the chain undetected.
 - An independently stored anchor detects changes to the decisions it covers as long
   as the signing key and the saved anchor stay under the customer's control.
 - Rollout: the columns start nullable, and rows written before the upgrade stay
   unchained. The chain starts at the first hashed row, recorded as a "genesis" anchor.
-  Core runs as one service, so an upgrade replaces every writer at once. If several
-  versions ever run side by side, chaining is switched on only after every writer is
-  upgraded. `verify-log` reports any unhashed row after the genesis anchor as a break.
+  Upgrade all writers at once. During a rolling upgrade an old Core can write an
+  unhashed row after genesis, which `verify-log` reports as a break.
 
-Done when: changing, deleting or reordering any row, deleting the newest rows, or
-rewriting the whole chain without the anchor key makes `verify-log` fail, and
-concurrent inserts from several workers still produce one valid chain.
+Done when `verify-log` detects changes to chained rows, changes in the number of legacy
+rows, and tail deletions covered by a signed anchor. Detecting a full rewrite requires
+an independently stored anchor covering the rewritten history, supplied with `--anchor`
+from an exported file or a webhook copy. Concurrent writers still produce one valid chain.
 
 ### 4f. Retention and redaction
 

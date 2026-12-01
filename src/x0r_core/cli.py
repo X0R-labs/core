@@ -134,11 +134,18 @@ def anchor_log(
                     await session.commit()
             if not anchors:
                 raise ValueError("No hashed decisions to anchor")
-            for anchor in anchors:
-                await push_anchor(anchor)
+            failed = False
+            if get_settings().anchor_webhook_url:
+                for anchor in anchors:
+                    if not await push_anchor(anchor):
+                        typer.echo(f"Webhook delivery failed for {anchor['workspace_id']}. "
+                                   "The anchor was saved in the database.", err=True)
+                        failed = True
             if out is not None:
                 payload = anchors[0] if len(anchors) == 1 else anchors
                 out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+            if failed:
+                raise typer.Exit(1)
             typer.echo(f"Wrote {len(anchors)} decision anchor(s).")
         finally:
             await dispose_db()
@@ -161,7 +168,7 @@ def verify_log(
             external = {}
             if anchor is not None:
                 external = read_anchors(json.loads(anchor.read_text(encoding="utf-8")))
-            if not get_settings().anchor_key_bytes:
+            if not get_settings().anchor_verification_keys:
                 typer.echo("X0R_ANCHOR_KEY is unset. Anchor signatures cannot be checked.")
             await init_db()
             async with get_session_factory()() as session:

@@ -10,7 +10,7 @@ from threading import Barrier
 
 import pytest
 from conftest import _make_workspace
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Request, Response
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 from test_decision_sink import DECISIONS, decision
@@ -31,6 +31,7 @@ def decision_db(tmp_path, monkeypatch):
     path = tmp_path / "decisions.db"
     monkeypatch.setenv("X0R_DATABASE_URL", f"sqlite+aiosqlite:///{path}")
     monkeypatch.setenv("X0R_ANCHOR_KEY", urlsafe_b64encode(bytes(range(32))).decode().rstrip("="))
+    monkeypatch.delenv("X0R_ANCHOR_PREVIOUS_KEYS", raising=False)
     monkeypatch.delenv("X0R_ANCHOR_WEBHOOK_URL", raising=False)
     get_settings.cache_clear()
 
@@ -87,16 +88,85 @@ def test_chain_with_legacy_rows_and_replay(decision_db, tmp_path):
     assert post(headers, *items) == {"stored": 2, "duplicates": 0}
     assert post(headers, *items) == {"stored": 0, "duplicates": 2}
     with closing(sqlite3.connect(path)) as conn:
-        assert conn.execute("SELECT kind, row_count FROM decision_anchors").fetchall() == [
-            ("genesis", 1),
-        ]
+        anchors = conn.execute("SELECT kind, row_count, legacy_rows FROM decision_anchors")
+        assert anchors.fetchall() == [("genesis", 1, 1)]
     output = tmp_path / "anchor.json"
     result = invoke("anchor-log", workspace, "--out", str(output))
     assert result.exit_code == 0, result.output
-    assert json.loads(output.read_text())["row_count"] == 2
+    anchor = json.loads(output.read_text())
+    assert (anchor["row_count"], anchor["legacy_rows"]) == (2, 1)
     result = invoke("verify-log", workspace, "--anchor", str(output))
     assert result.exit_code == 0, result.output
     assert "2 hashed row(s), anchor verified" in result.output
+
+
+def test_insert_before_genesis(decision_db):
+    path, workspace, headers = decision_db
+    post(headers, decision())
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute(
+            "INSERT INTO policy_decisions "
+            "(id, workspace_id, tool, allowed, reason, policy_version, created_at) "
+            "VALUES (0, ?, 'calculator', 1, 'legacy', '3', CURRENT_TIMESTAMP)", (workspace,),
+        )
+    for command in ("verify-log", "anchor-log"):
+        result = invoke(command, workspace)
+        assert result.exit_code == 1, result.output
+        assert "legacy rows changed" in result.output
+
+
+def test_anchor_webhook_failure(decision_db, tmp_path, monkeypatch, caplog):
+    path, workspace, headers = decision_db
+    webhook = "https://example.org/anchors"
+    attempts = []
+    post_request = AsyncClient.post
+
+    async def fail_webhook(client, url, **kwargs):
+        if url == webhook:
+            attempts.append(kwargs["json"])
+            return Response(503, request=Request("POST", url))
+        return await post_request(client, url, **kwargs)
+
+    monkeypatch.setattr(AsyncClient, "post", fail_webhook)
+    monkeypatch.setenv("X0R_ANCHOR_WEBHOOK_URL", webhook)
+    get_settings.cache_clear()
+    assert post(headers, decision())["stored"] == 1
+    assert f"Decision anchor webhook failed for {workspace}" in caplog.text
+
+    output = tmp_path / "anchor.json"
+    result = invoke("anchor-log", workspace, "--out", str(output))
+    assert result.exit_code == 1, result.output
+    assert f"Webhook delivery failed for {workspace}" in result.output
+    assert "saved in the database" in result.output
+    assert [anchor["kind"] for anchor in attempts] == ["genesis", "periodic"]
+    assert json.loads(output.read_text()) == attempts[1]
+    with closing(sqlite3.connect(path)) as conn:
+        saved = conn.execute("SELECT signature FROM decision_anchors WHERE kind = 'periodic'")
+        assert saved.fetchone() == (attempts[1]["signature"],)
+
+
+def test_anchor_key_rotation(decision_db, tmp_path, monkeypatch):
+    _, workspace, headers = decision_db
+    post(headers, decision())
+    output = tmp_path / "before-rotation.json"
+    assert invoke("anchor-log", workspace, "--out", str(output)).exit_code == 0
+    old_key = get_settings().anchor_key.get_secret_value()
+    other_key = urlsafe_b64encode(b"x" * 32).decode()
+    monkeypatch.setenv("X0R_ANCHOR_KEY", urlsafe_b64encode(b"y" * 32).decode())
+    monkeypatch.setenv("X0R_ANCHOR_PREVIOUS_KEYS", f"{other_key}, {old_key}")
+    get_settings.cache_clear()
+    result = invoke("verify-log", workspace, "--anchor", str(output))
+    assert result.exit_code == 0, result.output
+    result = invoke("anchor-log", workspace)
+    assert result.exit_code == 0, result.output
+
+    monkeypatch.delenv("X0R_ANCHOR_PREVIOUS_KEYS")
+    get_settings.cache_clear()
+    result = invoke("verify-log", workspace)
+    assert result.exit_code == 0, result.output
+    result = invoke("verify-log", workspace, "--anchor", str(output))
+    assert result.exit_code == 1, result.output
+    assert "anchor signature mismatch" in result.output
 
 
 @pytest.mark.parametrize(("change", "message"), [
@@ -111,6 +181,8 @@ def test_chain_with_legacy_rows_and_replay(decision_db, tmp_path):
     ("UPDATE policy_decisions SET row_hash = NULL, prev_hash = NULL WHERE id = 2",
      "broken row 2: unhashed row after genesis"),
     ("UPDATE decision_anchors SET signature = head_hash WHERE kind = 'periodic'",
+     "anchor signature mismatch"),
+    ("UPDATE decision_anchors SET legacy_rows = 1 WHERE kind = 'periodic'",
      "anchor signature mismatch"),
 ])
 def test_verify_rejects_tampering(decision_db, change, message):

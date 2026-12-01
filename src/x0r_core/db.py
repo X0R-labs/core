@@ -38,6 +38,7 @@ async def get_session() -> AsyncIterator[AsyncSession]:
 # Nullable columns added after a table first shipped. ``create_all`` never alters an
 # existing table, so these are added in place on startup.
 _ADDED_COLUMNS = {
+    "decision_anchors": ("legacy_rows",),
     "policy_decisions": (
         "tool_call_id", "caller_subject", "policy_digest", "policy_revision",
         "source", "decision_key", "decided_at", "prev_hash", "row_hash",

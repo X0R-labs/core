@@ -22,7 +22,7 @@ _DECISION_FIELDS = (
     "allowed", "reason", "policy_version", "policy_digest", "policy_revision", "source",
     "decision_key", "decided_at", "created_at",
 )
-_ANCHOR_FIELDS = ("workspace_id", "row_count", "head_hash", "created_at", "kind")
+_ANCHOR_FIELDS = ("workspace_id", "row_count", "legacy_rows", "head_hash", "created_at", "kind")
 _HEX = re.compile(r"[0-9a-f]{64}")
 
 
@@ -79,10 +79,11 @@ def _signature(data: dict, key: bytes) -> str:
 
 
 def _add_anchor(
-    session: AsyncSession, workspace_id: str, count: int, head: str, kind: str, key: bytes,
+    session: AsyncSession, workspace_id: str, count: int, legacy_rows: int, head: str,
+    kind: str, key: bytes,
 ) -> dict:
-    anchor = DecisionAnchor(workspace_id=workspace_id, row_count=count, head_hash=head,
-                            created_at=utcnow(), kind=kind)
+    anchor = DecisionAnchor(workspace_id=workspace_id, row_count=count, legacy_rows=legacy_rows,
+                            head_hash=head, created_at=utcnow(), kind=kind)
     data = _fields(anchor, _ANCHOR_FIELDS)
     anchor.signature = _signature(data, key)
     session.add(anchor)
@@ -131,7 +132,13 @@ async def append_decisions(
         session.add(row)
         await session.flush()
         if head is None and key:
-            anchor = _add_anchor(session, workspace_id, 1, row.row_hash, "genesis", key)
+            legacy_rows = await session.scalar(select(func.count()).where(
+                PolicyDecision.workspace_id == workspace_id, PolicyDecision.row_hash.is_(None),
+                PolicyDecision.id < row.id,
+            ))
+            anchor = _add_anchor(
+                session, workspace_id, 1, legacy_rows, row.row_hash, "genesis", key,
+            )
         head = row.row_hash
         stored += 1
     return stored, anchor
@@ -145,11 +152,11 @@ async def write_anchor(session: AsyncSession, workspace_id: str) -> dict | None:
     head = await _head(session, workspace_id)
     if head is None:
         return None
-    count, _ = await verify_workspace(session, workspace_id)
-    return _add_anchor(session, workspace_id, count, head, "periodic", key)
+    count, legacy_rows, _ = await _verify_chain(session, workspace_id)
+    return _add_anchor(session, workspace_id, count, legacy_rows, head, "periodic", key)
 
 
-async def push_anchor(anchor: dict) -> None:
+async def push_anchor(anchor: dict) -> bool:
     url = get_settings().anchor_webhook_url
     if url:
         try:
@@ -157,6 +164,8 @@ async def push_anchor(anchor: dict) -> None:
                 (await client.post(url, json=anchor)).raise_for_status()
         except (httpx.HTTPError, httpx.InvalidURL, ValueError):
             logger.warning("Decision anchor webhook failed for %s", anchor["workspace_id"])
+            return False
+    return True
 
 
 def schedule_anchor_push(anchor: dict | None) -> None:
@@ -173,6 +182,7 @@ def read_anchors(raw: object) -> dict[str, dict]:
         if (not isinstance(anchor, dict) or set(anchor) != {*_ANCHOR_FIELDS, "signature"}
                 or not isinstance(anchor["workspace_id"], str) or not anchor["workspace_id"]
                 or type(anchor["row_count"]) is not int or anchor["row_count"] < 1
+                or type(anchor["legacy_rows"]) is not int or anchor["legacy_rows"] < 0
                 or not isinstance(anchor["head_hash"], str)
                 or not _HEX.fullmatch(anchor["head_hash"])
                 or not isinstance(anchor["signature"], str)
@@ -193,7 +203,14 @@ def read_anchors(raw: object) -> dict[str, dict]:
 async def verify_workspace(
     session: AsyncSession, workspace_id: str, external: dict | None = None,
 ) -> tuple[int, bool]:
-    key = get_settings().anchor_key_bytes
+    count, _, signed = await _verify_chain(session, workspace_id, external)
+    return count, signed
+
+
+async def _verify_chain(
+    session: AsyncSession, workspace_id: str, external: dict | None = None,
+) -> tuple[int, int, bool]:
+    keys = get_settings().anchor_verification_keys
     anchor = external
     if anchor is None:
         latest = await session.scalar(
@@ -203,26 +220,32 @@ async def verify_workspace(
         if latest is not None:
             anchor = {**_fields(latest, _ANCHOR_FIELDS), "signature": latest.signature}
     if anchor is not None:
-        if external is not None and not key:
+        if external is not None and not keys:
             raise ValueError("X0R_ANCHOR_KEY is unset; cannot check anchor signature")
         data = {name: anchor[name] for name in _ANCHOR_FIELDS}
         signature = anchor["signature"]
-        if key and (not isinstance(signature, str) or not _HEX.fullmatch(signature)
-                    or not hmac.compare_digest(_signature(data, key), signature)):
+        if keys and (not isinstance(signature, str) or not _HEX.fullmatch(signature)
+                     or not any(hmac.compare_digest(_signature(data, key), signature)
+                                for key in keys)):
             raise ValueError(f"{workspace_id}: anchor signature mismatch")
 
     matched = anchor is None
     head = None
     count = 0
+    legacy_rows = 0
     rows = await session.stream_scalars(
         select(PolicyDecision).where(PolicyDecision.workspace_id == workspace_id)
         .order_by(PolicyDecision.id).execution_options(yield_per=500)
     )
     async for row in rows:
         if row.row_hash is None:
-            reason = "unhashed row after genesis" if head is not None else None
-            if row.prev_hash is not None and reason is None:
+            if head is not None:
+                reason = "unhashed row after genesis"
+            elif row.prev_hash is not None:
                 reason = "unhashed row has a previous hash"
+            else:
+                legacy_rows += 1
+                continue
         elif row.prev_hash != head:
             reason = "previous hash mismatch"
         elif row.row_hash != decision_hash(row, head):
@@ -235,6 +258,8 @@ async def verify_workspace(
             reason = None
         if reason is not None:
             raise ValueError(f"{workspace_id}: broken row {row.id}: {reason}")
+    if anchor and legacy_rows != anchor["legacy_rows"]:
+        raise ValueError(f"{workspace_id}: legacy rows changed")
     if not matched:
         raise ValueError(f"{workspace_id}: rows missing after the anchor (head/count mismatch)")
-    return count, bool(anchor and key)
+    return count, legacy_rows, bool(anchor and keys)
