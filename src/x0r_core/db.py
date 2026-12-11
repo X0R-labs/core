@@ -6,7 +6,7 @@ from time import sleep
 from sqlalchemy import inspect, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.schema import CreateIndex
+from sqlalchemy.schema import CreateColumn, CreateIndex
 
 from .config import get_settings
 from .models import Base
@@ -35,9 +35,10 @@ async def get_session() -> AsyncIterator[AsyncSession]:
         yield session
 
 
-# Nullable columns added after a table first shipped. ``create_all`` never alters an
+# Columns added after a table first shipped. ``create_all`` never alters an
 # existing table, so these are added in place on startup.
 _ADDED_COLUMNS = {
+    "workspaces": ("retention_days", "hash_subjects", "subject_salt"),
     "decision_anchors": ("legacy_rows",),
     "policy_decisions": (
         "tool_call_id", "caller_subject", "policy_digest", "policy_revision",
@@ -80,18 +81,41 @@ def _add_missing_columns(sync_conn) -> None:
         for name in columns:
             if name in present:
                 continue
-            column_type = table.c[name].type.compile(dialect=sync_conn.dialect)
+            column = f"{name} {table.c[name].type.compile(dialect=sync_conn.dialect)}"
+            if table_name == "workspaces":
+                column = str(CreateColumn(table.c[name]).compile(dialect=sync_conn.dialect)).strip()
+
             if postgres:
                 sync_conn.execute(text(
-                    f"ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS {name} {column_type}"
+                    f"ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS {column}"
                 ))
                 continue
             _apply_schema_change(
-                sync_conn, f"ALTER TABLE {table_name} ADD COLUMN {name} {column_type}",
+                sync_conn, f"ALTER TABLE {table_name} ADD COLUMN {column}",
                 lambda name=name, table_name=table_name: (
                     name in {c["name"] for c in inspect(sync_conn).get_columns(table_name)}
                 ),
             )
+    if inspector.has_table("runs"):
+        for col in inspector.get_columns("runs"):
+            name = col["name"]
+            if name not in ("input", "output", "steps") or col["nullable"]:
+                continue
+            if postgres:
+                sync_conn.execute(text(f"ALTER TABLE runs ALTER COLUMN {name} DROP NOT NULL"))
+            else:
+                # SQLite cannot relax a column constraint in place.
+                kind = col["type"].compile(dialect=sync_conn.dialect)
+                sync_conn.execute(text(f"ALTER TABLE runs ADD COLUMN new_{name} {kind}"))
+                sync_conn.execute(text(f"UPDATE runs SET new_{name} = {name}"))
+                sync_conn.execute(text(f"ALTER TABLE runs DROP COLUMN {name}"))
+                sync_conn.execute(text(f"ALTER TABLE runs RENAME COLUMN new_{name} TO {name}"))
+    if postgres and inspector.has_table("decision_anchors"):
+        kind = next(c for c in inspector.get_columns("decision_anchors") if c["name"] == "kind")
+        if kind["type"].length == 8:
+            sync_conn.execute(text(
+                "ALTER TABLE decision_anchors ALTER COLUMN kind TYPE VARCHAR(16)"
+            ))
     for index_name, table_name in _ADDED_INDEXES.items():
         if inspector.has_table(table_name):
             table = Base.metadata.tables[table_name]
@@ -123,6 +147,9 @@ async def init_db() -> None:
         if conn.dialect.name == "postgresql":
             # Keep the advisory lock through create_all, including on a fresh database.
             await conn.run_sync(_add_missing_columns)
+        elif conn.dialect.name == "sqlite":
+            # Serialize startup upgrades and include table alterations in the transaction.
+            await conn.exec_driver_sql("BEGIN IMMEDIATE")
         await conn.run_sync(Base.metadata.create_all)
         if conn.dialect.name != "postgresql":
             await conn.run_sync(_add_missing_columns)

@@ -29,6 +29,12 @@ class WorkspaceOut(ORMModel):
     created_at: datetime
 
 
+class WorkspaceRetention(ORMModel):
+    model_config = ConfigDict(extra="forbid")
+    retention_days: StrictInt | None = Field(ge=1, le=3650)
+    hash_subjects: StrictBool
+
+
 class WorkspaceCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     plan: str = "trial"
@@ -207,9 +213,9 @@ class RunOut(ORMModel):
     id: str
     agent_id: str | None
     status: str
-    input: str
-    output: str
-    steps: list
+    input: str | None
+    output: str | None
+    steps: list | None
     error: str | None
     prompt_tokens: int
     completion_tokens: int
@@ -258,12 +264,12 @@ class PolicyDecisionIn(BaseModel):
     policy_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     decided_at: datetime
 
-    @field_validator("tool", "reason", "caller_subject")
+    @field_validator("tool", "reason")
     @classmethod
     def _trim(cls, value: str | None, info) -> str | None:
         # Trim to what the log keeps, the same way run decisions are stored, so a long
         # value from the SDK is recorded instead of rejected.
-        limits = {"tool": 120, "reason": 1000, "caller_subject": 200}
+        limits = {"tool": 120, "reason": 1000}
         return value[:limits[info.field_name]] if value is not None else None
 
     @field_validator("decided_at", mode="before")

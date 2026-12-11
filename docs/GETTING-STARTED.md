@@ -226,6 +226,38 @@ can rewrite the chain and pass that check.
 Upgrade all Core writers at once. During a rolling upgrade, an old writer can append
 an unhashed row after genesis, which `verify-log` reports as a break.
 
+## Retention and redaction
+
+Use the workspace API key with `GET /v1/workspace/retention` to read the settings.
+Send both fields with `PUT /v1/workspace/retention` to replace them.
+
+```sh
+curl -X PUT localhost:8000/v1/workspace/retention \
+  -H "Authorization: Bearer $X0R_KEY" -H 'Content-Type: application/json' \
+  -d '{"retention_days":30,"hash_subjects":true}'
+```
+
+Retention defaults to `null` (keep forever) and accepts 1 through 3650 days.
+Hashing defaults to off. When enabled, new decisions and their policy steps store
+caller subjects as workspace-specific HMAC-SHA256 digests and replace custom reason
+text with a stable code. Existing decisions keep their original values.
+Use `GET /v1/policy/decisions?caller_subject=X` with the original subject to find
+both plain and hashed entries, even after turning hashing off.
+
+Run the purge from cron with the Core database URL and signing key in its environment.
+This entry runs daily at 02:00 for all workspaces.
+
+```cron
+0 2 * * * /usr/local/bin/x0r purge-log
+```
+
+Use `--workspace ws_...` to purge one workspace. The purge deletes expired decisions
+in chain order up to the first retained decision and clears expired runs' input,
+output and steps. Run IDs and usage remain available. Purging hashed decisions
+requires `X0R_ANCHOR_KEY` to sign a checkpoint. Re-export anchors after a purge
+with `x0r anchor-log --workspace ws_... --out anchor.json` and keep the export
+outside the database. The current and previous keys verify checkpoint signatures.
+
 ## Releasing
 
 1. In GitHub, create the `pypi` environment under **Settings → Environments**.
