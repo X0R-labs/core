@@ -40,10 +40,13 @@ _REASON_CODES = {
 }
 
 
-def hash_subject(salt: str | None, subject: str) -> str:
-    if salt is None or not _HEX.fullmatch(salt):
-        raise ValueError("Invalid workspace subject salt")
-    return "h:" + hmac.digest(bytes.fromhex(salt), subject.encode(), "sha256").hex()
+class SubjectKeyUnavailable(ValueError):
+    pass
+
+
+def hash_subject(key: bytes, workspace_id: str, subject: str) -> str:
+    workspace_key = hmac.digest(key, f"x0r-subject-v1|{workspace_id}".encode(), "sha256")
+    return "h:" + hmac.digest(workspace_key, subject.encode(), "sha256").hex()
 
 
 def _utc_iso(value: datetime) -> str:
@@ -126,9 +129,14 @@ async def append_decisions(
 ) -> tuple[int, dict | None]:
     await lock_workspace(session, workspace_id)
     head = await _head(session, workspace_id)
-    hash_subjects, salt = (await session.execute(
-        select(Workspace.hash_subjects, Workspace.subject_salt).where(Workspace.id == workspace_id)
+    hash_subjects, days = (await session.execute(
+        select(Workspace.hash_subjects, Workspace.retention_days)
+        .where(Workspace.id == workspace_id)
     )).one()
+    subject_key = get_settings().subject_key_bytes
+    if hash_subjects and not subject_key:
+        raise SubjectKeyUnavailable("Subject hashing requires X0R_SUBJECT_KEY")
+    cutoff = utcnow() - timedelta(days=days) if days is not None else None
     digests = {row.policy_digest for row in decisions
                if row.decision_key is not None and row.policy_digest}
     revisions = {}
@@ -145,6 +153,8 @@ async def append_decisions(
     for row in decisions:
         if row.workspace_id != workspace_id:
             raise ValueError("Decision workspace does not match chain")
+        if cutoff is not None and row.decided_at is not None and row.decided_at < cutoff:
+            continue
         if row.decision_key is not None and await session.scalar(
             select(PolicyDecision.id).where(
                 PolicyDecision.workspace_id == workspace_id,
@@ -158,7 +168,7 @@ async def append_decisions(
             row.policy_revision = revisions.get(row.policy_digest)
         if hash_subjects:
             if row.caller_subject is not None:
-                row.caller_subject = hash_subject(salt, row.caller_subject)
+                row.caller_subject = hash_subject(subject_key, workspace_id, row.caller_subject)
             if row.reason not in _REASON_CODES:
                 row.reason = "granted" if row.allowed else "custom_denial"
         elif row.caller_subject is not None:
@@ -188,7 +198,8 @@ async def write_anchor(session: AsyncSession, workspace_id: str) -> dict | None:
     await lock_workspace(session, workspace_id)
     count, legacy_rows, head, _ = await _verify_chain(session, workspace_id)
     if head is None:
-        return None
+        checkpoint = await _checkpoint(session, workspace_id)
+        return _anchor_data(checkpoint) if checkpoint else None
     return _add_anchor(session, workspace_id, count, legacy_rows, head, "periodic", key)
 
 
@@ -358,8 +369,10 @@ async def purge_workspace(
         runs = await session.execute(
             update(Run).where(
                 Run.workspace_id == workspace_id, Run.created_at < cutoff,
-                or_(Run.input.is_not(None), Run.output.is_not(None), Run.steps.is_not(None)),
-            ).values(input=None, output=None, steps=null())
+                Run.status.in_(("succeeded", "failed", "blocked", "limit_exceeded")),
+                or_(Run.input.is_not(None), Run.output.is_not(None), Run.steps.is_not(None),
+                    Run.error.is_not(None)),
+            ).values(input=None, output=None, steps=null(), error=None)
             .execution_options(synchronize_session="fetch")
         )
         if not deleted:

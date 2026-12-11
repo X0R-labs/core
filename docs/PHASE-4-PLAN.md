@@ -212,16 +212,15 @@ from an exported file or a webhook copy. Concurrent writers still produce one va
 - Per-workspace retention in days. In one transaction, the purge deletes old rows and
   writes a signed checkpoint anchor (the last deleted hash), so either both happen or
   neither does, and the chain still verifies from the checkpoint.
-- Retention and redaction cover run history too: `runs.input`, `runs.output` and
-  `runs.steps` hold prompts, results and tool arguments, so they're purged or redacted on
-  the same schedule as the decisions they belong to.
-- Redaction options: store `caller_subject` hashed (with a workspace salt) instead of
-  plain, and drop custom reason text that could carry data.
+- For expired, finished runs, the purge clears `runs.input`, `runs.output`, `runs.steps`
+  and `runs.error`.
+- Subject redaction hashes `caller_subject` with a workspace key derived from
+  `X0R_SUBJECT_KEY` and drops custom reason text that could carry data.
 - Argument values are still never stored in the decision log. That doesn't change.
 
-Done when: the purge keeps `verify-log` passing even if it's interrupted, no run history
-older than the retention period remains, and hashed subjects still let you find "all
-decisions for user X" when you know X.
+After an interrupted purge, `verify-log` still passes. A completed purge clears the
+content of expired, finished runs. Filtering by the original subject finds that
+caller's retained decisions, including hashed entries.
 
 ### 4g. Key control
 

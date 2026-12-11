@@ -38,7 +38,7 @@ async def get_session() -> AsyncIterator[AsyncSession]:
 # Columns added after a table first shipped. ``create_all`` never alters an
 # existing table, so these are added in place on startup.
 _ADDED_COLUMNS = {
-    "workspaces": ("retention_days", "hash_subjects", "subject_salt"),
+    "workspaces": ("retention_days", "hash_subjects"),
     "decision_anchors": ("legacy_rows",),
     "policy_decisions": (
         "tool_call_id", "caller_subject", "policy_digest", "policy_revision",

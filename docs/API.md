@@ -19,6 +19,8 @@ Every response is workspace-scoped by the key. Ids from another workspace return
 | --- | --- | --- |
 | `POST` | `/v1/workspaces` | Requires `X-Bootstrap-Token` when enabled. Returns the raw key **once**. |
 | `GET` | `/v1/me` | Current workspace. |
+| `GET` | `/v1/workspace/retention` | Returns `retention_days` and `hash_subjects`. Defaults are `null` (keep forever) and `false`. |
+| `PUT` | `/v1/workspace/retention` | Replaces both settings. Send `retention_days` (1–3650 or `null`) and `hash_subjects` (boolean). Enabling hashing requires `X0R_SUBJECT_KEY` on Core or the request returns 422. |
 
 ```bash
 curl -s localhost:8000/v1/workspaces \
@@ -100,11 +102,14 @@ If the first decision commit fails, nothing was saved and `run_id` is `null`.
 | Method | Path | Notes |
 | --- | --- | --- |
 | `GET` | `/v1/runs` | `?limit=` 1–200, newest first. |
-| `GET` | `/v1/runs/{id}` | Full transcript. |
+| `GET` | `/v1/runs/{id}` | Run and transcript. After a retention purge, `input`, `output`, `steps`, and `error` can be `null`. |
 | `PUT` | `/v1/policy` | Upload `{policy: "<TOML text>"}` (up to 64 KiB in UTF-8). Uploading the current file again returns the same revision. |
 | `GET` | `/v1/policy` | Current `revision`, `digest`, `policy`, and `created_at`. Returns 404 before the first upload. |
-| `POST` | `/v1/policy/decisions` | Accepts up to 100 SDK `decisions` and returns `{stored, duplicates}`. Decision UUIDs are unique per workspace. |
-| `GET` | `/v1/policy/decisions` | Tool authorization log, newest first. `?limit=` 1–200, `?allowed=true\|false`, `?run_id=`, `?tool_call_id=`. Rows include the tool-call ID, caller subject, policy digest and revision, source, decision key, and decision time. No argument values. |
+| `POST` | `/v1/policy/decisions` | Accepts up to 100 SDK `decisions` and returns `{stored, duplicates}`. Decision UUIDs are unique per workspace. Decisions with `decided_at` older than the retention cutoff are skipped and counted in `duplicates`. |
+| `GET` | `/v1/policy/decisions` | Tool authorization log, newest first. `?limit=` 1–200, `?allowed=true\|false`, `?run_id=`, `?tool_call_id=`, `?caller_subject=`. Rows include the tool-call ID, caller subject, policy digest and revision, source, decision key, and decision time. No argument values. |
+
+Pass the original subject to `caller_subject`. It matches plain entries by the first
+200 characters and hashed entries by the full subject when Core has the hashing key.
 
 The `tool_call_id` filter accepts original IDs up to 4096 characters. For IDs over
 200 characters, the log stores `sha256:` plus the hex digest of the full ID. The run

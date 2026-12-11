@@ -170,12 +170,21 @@ def purge_log(workspace: str | None = typer.Option(None, "--workspace")) -> None
         try:
             await init_db()
             now = utcnow()
+            failed = False
             async with get_session_factory()() as session:
                 for workspace_id in await _log_workspaces(session, workspace):
-                    decisions, runs = await purge_workspace(session, workspace_id, now)
-                    await session.commit()
+                    try:
+                        decisions, runs = await purge_workspace(session, workspace_id, now)
+                        await session.commit()
+                    except Exception as exc:
+                        await session.rollback()
+                        typer.echo(f"{workspace_id}: {exc}", err=True)
+                        failed = True
+                        continue
                     typer.echo(f"{workspace_id}: {decisions} decision(s) deleted, "
                                f"{runs} run(s) redacted.")
+            if failed:
+                raise typer.Exit(1)
         finally:
             await dispose_db()
 

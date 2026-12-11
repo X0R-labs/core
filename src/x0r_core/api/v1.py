@@ -13,7 +13,13 @@ from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from ..config import get_settings
-from ..decision_chain import append_decisions, hash_subject, lock_workspace, schedule_anchor_push
+from ..decision_chain import (
+    SubjectKeyUnavailable,
+    append_decisions,
+    hash_subject,
+    lock_workspace,
+    schedule_anchor_push,
+)
 from ..deps import ApiKeyDep, SessionDep, WorkspaceDep, require_bootstrap
 from ..guard import (
     CallerTokenError,
@@ -329,10 +335,10 @@ async def get_retention(workspace: WorkspaceDep):
 
 @router.put("/workspace/retention", response_model=WorkspaceRetention)
 async def put_retention(payload: WorkspaceRetention, session: SessionDep, workspace: WorkspaceDep):
+    if payload.hash_subjects and not get_settings().subject_key_bytes:
+        raise HTTPException(status_code=422, detail="Subject hashing requires X0R_SUBJECT_KEY")
     await lock_workspace(session, workspace.id)
     await session.refresh(workspace)
-    if payload.hash_subjects and workspace.subject_salt is None:
-        workspace.subject_salt = secrets.token_hex(32)
     workspace.hash_subjects = payload.hash_subjects
     workspace.retention_days = payload.retention_days
     await session.commit()
@@ -599,7 +605,10 @@ async def post_policy_decisions(
         )
         for item in sorted(payload.decisions, key=lambda item: item.decision_id)
     ]
-    stored, anchor = await append_decisions(session, workspace_id, rows)
+    try:
+        stored, anchor = await append_decisions(session, workspace_id, rows)
+    except SubjectKeyUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     await session.commit()
     schedule_anchor_push(anchor)
     return PolicyDecisionsStored(stored=stored, duplicates=len(rows) - stored)
@@ -617,9 +626,10 @@ async def list_policy_decisions(
 ):
     query = select(PolicyDecision).where(PolicyDecision.workspace_id == workspace.id)
     if caller_subject is not None:
-        subjects = [caller_subject]
-        if workspace.subject_salt is not None:
-            subjects.append(hash_subject(workspace.subject_salt, caller_subject))
+        subjects = [caller_subject[:200]]
+        key = get_settings().subject_key_bytes
+        if key:
+            subjects.append(hash_subject(key, workspace.id, caller_subject))
         query = query.where(PolicyDecision.caller_subject.in_(subjects))
     if tool_call_id is not None:
         query = query.where(PolicyDecision.tool_call_id == policy_tool_call_id(tool_call_id))

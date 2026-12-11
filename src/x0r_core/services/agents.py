@@ -168,7 +168,9 @@ async def run_agent(
                 run.prompt_tokens = totals.prompt_tokens
                 run.completion_tokens = totals.completion_tokens
                 try:
-                    _, anchor = await append_decisions(session, workspace.id, [row])
+                    stored, anchor = await append_decisions(session, workspace.id, [row])
+                    if not stored:
+                        raise ValueError("Decision expired before it could be saved")
                     policy_step = {
                         "type": "policy", "version": POLICY_VERSION, "tool": call.name,
                         "tool_call_id": call.id,

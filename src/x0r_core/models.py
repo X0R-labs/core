@@ -44,7 +44,6 @@ class Workspace(Base):
         Integer, CheckConstraint("retention_days BETWEEN 1 AND 3650"),
     )
     hash_subjects: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
-    subject_salt: Mapped[str | None] = mapped_column(String(64))
 
     api_keys: Mapped[list[ApiKey]] = relationship(back_populates="workspace")
     documents: Mapped[list[Document]] = relationship(back_populates="workspace")

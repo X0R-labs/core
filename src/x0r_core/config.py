@@ -5,7 +5,7 @@ import re
 from functools import lru_cache
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -39,15 +39,16 @@ class Settings(BaseSettings):
     cors_origins: str = "*"
 
     anchor_key: SecretStr = SecretStr("")
+    subject_key: SecretStr = SecretStr("")
     anchor_previous_keys: SecretStr = SecretStr("")
     anchor_webhook_url: str = ""
 
-    @field_validator("anchor_key")
+    @field_validator("anchor_key", "subject_key")
     @classmethod
-    def _validate_anchor_key(cls, value: SecretStr) -> SecretStr:
+    def _validate_key(cls, value: SecretStr, info: ValidationInfo) -> SecretStr:
         encoded = value.get_secret_value()
         if encoded:
-            _decode_anchor_key(encoded, "X0R_ANCHOR_KEY")
+            _decode_key(encoded, f"X0R_{info.field_name.upper()}")
         return value
 
     @field_validator("anchor_previous_keys")
@@ -69,7 +70,12 @@ class Settings(BaseSettings):
     @property
     def anchor_key_bytes(self) -> bytes:
         encoded = self.anchor_key.get_secret_value()
-        return _decode_anchor_key(encoded, "X0R_ANCHOR_KEY") if encoded else b""
+        return _decode_key(encoded, "X0R_ANCHOR_KEY") if encoded else b""
+
+    @property
+    def subject_key_bytes(self) -> bytes:
+        encoded = self.subject_key.get_secret_value()
+        return _decode_key(encoded, "X0R_SUBJECT_KEY") if encoded else b""
 
     @property
     def anchor_verification_keys(self) -> tuple[bytes, ...]:
@@ -81,7 +87,7 @@ class Settings(BaseSettings):
         return tuple(h.strip().lower() for h in self.http_tool_allowlist.split(",") if h.strip())
 
 
-def _decode_anchor_key(encoded: str, setting: str) -> bytes:
+def _decode_key(encoded: str, setting: str) -> bytes:
     error = f"{setting} must be base64url with at least 32 decoded bytes per key"
     if not re.fullmatch(r"[A-Za-z0-9_-]*={0,2}", encoded):
         raise ValueError(error)
@@ -100,7 +106,7 @@ def _previous_keys(value: SecretStr) -> tuple[bytes, ...]:
     encoded = value.get_secret_value()
     if not encoded:
         return ()
-    return tuple(_decode_anchor_key(key.strip(), "X0R_ANCHOR_PREVIOUS_KEYS")
+    return tuple(_decode_key(key.strip(), "X0R_ANCHOR_PREVIOUS_KEYS")
                  for key in encoded.split(","))
 
 
