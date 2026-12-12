@@ -7,8 +7,8 @@ X0R checks what AI agents are allowed to do before they do it.
 - Decide which tools an agent can use and what it can do with them.
 - Block calls that break your rules before the tool runs.
 - See which calls were allowed or blocked and why.
-- Keep a decision log that shows if anyone edits or deletes a record.
-- Delete old records on a schedule and hide caller names, without breaking that log.
+- Keep a decision log that shows edits or deletions, when you keep a signed anchor outside the database. See [checking the decision log](docs/GETTING-STARTED.md#checking-the-decision-log).
+- Delete old records and hide caller names without breaking that log. Retention is off until you set it and schedule `x0r purge-log`, and name hashing only covers new decisions. See [retention and redaction](docs/GETTING-STARTED.md#retention-and-redaction).
 
 ## How it fits
 
