@@ -178,24 +178,35 @@ export X0R_DECISION_LOG="$PWD/litellm-decisions.jsonl"
 litellm --config examples/litellm/config.yaml
 ```
 
-Set `OPENAI_API_KEY` and `LITELLM_MASTER_KEY` before starting the gateway. Use
+Set `OPENAI_API_KEY` and `LITELLM_MASTER_KEY` before starting the gateway. Set
+`DATABASE_URL` to the gateway's PostgreSQL database for virtual keys and spend logs. Use
 `orders-chat` as the model and send your tool definitions in `tools`. The example
 enables the guardrail by default for both hooks. It rejects streaming and legacy
 `functions` requests before the provider call, then checks each returned chat tool
 call against the request schemas and the TOML policy.
 
-Set `X0R_CALLER_KEY` to the base64url audience verification key and send the signed
-token in the `x-x0r-caller` HTTP header. Issue tokens for the `litellm` audience,
-or configure `X0R_CALLER_AUDIENCE` and issue tokens for that audience. Requests
-without a header have no caller identity. An invalid token denies every tool call
-in the reply. See [Caller tokens](CALLER-TOKENS.md) for key and token setup.
+Issue one virtual key per person or service with `POST /key/generate`. Include
+`"metadata": {"x0r_owner": "user-42", "x0r_attributes": {"orders": ["A-1"]}}`.
+The guardrail uses that owner and the optional attributes when there is no caller
+header. Set `X0R_REQUIRE_KEY_OWNER=true` to refuse keys without an owner.
+LiteLLM spend logs record each gateway model call per key. X0R records each tool
+decision against the owner. The [key control guide](KEY-CONTROL.md) includes the
+key issuance command and managed laptop setup.
+
+To accept signed `X-X0R-Caller` headers, set `X0R_CALLER_KEY` to the base64url
+verification key for the `litellm` audience, or set `X0R_CALLER_AUDIENCE` to match
+your issuer. For an owner-bound key, a matching token supplies the caller attributes.
+An invalid token or a different subject gets HTTP 403 before the model call.
+When owners are optional, an ownerless key uses the signed caller, or no caller if
+the header is absent. An invalid token on an ownerless key denies every returned
+tool call. See [Caller tokens](CALLER-TOKENS.md).
 
 The default `on_denied: raise` returns HTTP 400 with denied tool names and reasons.
 Set `on_denied: remove` to return the reply with denied calls removed. Each decision
 is recorded with source `litellm` and the policy digest. Configure a JSON Lines log
 with `X0R_DECISION_LOG`, a Core sink with `X0R_CORE_URL` and `X0R_API_KEY`, or both.
 A sink failure withholds the reply. The corresponding `litellm_params` settings are
-`policy_file`, `on_denied`, `caller_key`, `audience`, `decision_log`, `core_url`, and
+`policy_file`, `on_denied`, `caller_key`, `audience`, `require_key_owner`, `decision_log`, `core_url`, and
 `api_key`. Explicit settings take precedence over the environment.
 
 ## Checking the decision log
