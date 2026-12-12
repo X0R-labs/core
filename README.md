@@ -7,6 +7,8 @@ X0R checks what AI agents are allowed to do before they do it.
 - Decide which tools an agent can use and what it can do with them.
 - Block calls that break your rules before the tool runs.
 - See which calls were allowed or blocked and why.
+- Keep a decision log that shows if anyone edits or deletes a record.
+- Delete old records on a schedule and hide caller names, without breaking that log.
 
 ## How it fits
 
@@ -14,7 +16,7 @@ X0R checks what AI agents are allowed to do before they do it.
 | --- | --- | --- |
 | SDK `wrap()` | Tool calls returned to your Python app by an OpenAI-compatible client | Available |
 | Core API | Tool calls in agents run by your self-hosted Core server | Available |
-| MCP proxy | Tool calls sent to MCP servers | In progress |
+| MCP proxy | Tool calls sent to MCP servers | Available |
 | LiteLLM gateway | Tool calls in model replies routed through LiteLLM | Available |
 
 Core also handles document ingestion and search, run transcripts, token usage, and evals. See [Internals](docs/INTERNALS.md).
@@ -53,6 +55,10 @@ docker compose up --build -d
 Open `http://localhost:8000/docs`. The [getting started guide](docs/GETTING-STARTED.md) shows how to create a workspace and upload a policy.
 
 For a local SQLite demo, run `pip install -e packages/x0r-guard -e ".[dev]"`, then `x0r seed` and `x0r serve`. For a real model, copy `.env.example` to `.env` if needed, then edit `.env` to set `X0R_PROVIDER=openai_compatible` and configure the endpoint, API key, and chat model. When running Core directly, it also reads the embedding model setting from `.env`. See the [security model](docs/SECURITY-MODEL.md) before deployment.
+
+## See it work
+
+Run `x0r security-demo` after installing. It runs offline with no API keys and shows the same tool request blocked under one rule and allowed under another, with proof the blocked tool never ran. See the [demo guide](docs/SECURITY-REVIEW-DEMO.md) and a [sample review](docs/SAMPLE-SECURITY-REVIEW.md).
 
 ## Progress
 
