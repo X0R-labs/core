@@ -153,19 +153,11 @@ async def run_agent(
                         policy, call.name, call.arguments,
                         HookContext(caller, call.id, ctx.settings),
                     )
-                steps.append({
-                    "type": "policy", "version": POLICY_VERSION, "tool": call.name,
-                    "tool_call_id": call.id,
-                    "allowed": decision.allowed, "reason": decision.reason,
-                    "workspace_id": workspace.id,
-                    "caller_subject": caller.subject if caller else None,
-                    "policy_digest": policy_digest, "policy_revision": policy_revision,
-                })
                 row = PolicyDecision(
                     workspace_id=workspace.id, run_id=run.id, agent_id=agent.id,
                     tool=call.name[:120],
                     tool_call_id=policy_tool_call_id(call.id) if call.id else None,
-                    caller_subject=caller.subject[:200] if caller else None,
+                    caller_subject=caller.subject if caller else None,
                     allowed=decision.allowed, reason=decision.reason,
                     policy_version=POLICY_VERSION, policy_digest=policy_digest,
                     policy_revision=policy_revision, source="core", decided_at=utcnow(),
@@ -173,11 +165,21 @@ async def run_agent(
                 # Commit before the handler runs, so the decision survives even if the
                 # process dies mid-action. This also commits the run as "running", along
                 # with any other pending work in this session.
-                run.steps = list(steps)
                 run.prompt_tokens = totals.prompt_tokens
                 run.completion_tokens = totals.completion_tokens
                 try:
-                    _, anchor = await append_decisions(session, workspace.id, [row])
+                    stored, anchor = await append_decisions(session, workspace.id, [row])
+                    if not stored:
+                        raise ValueError("Decision expired before it could be saved")
+                    policy_step = {
+                        "type": "policy", "version": POLICY_VERSION, "tool": call.name,
+                        "tool_call_id": call.id,
+                        "allowed": decision.allowed, "reason": row.reason,
+                        "workspace_id": workspace.id,
+                        "caller_subject": row.caller_subject,
+                        "policy_digest": policy_digest, "policy_revision": policy_revision,
+                    }
+                    run.steps = [*steps, policy_step]
                     await session.commit()
                 except Exception as exc:
                     await session.rollback()
@@ -186,7 +188,7 @@ async def run_agent(
                         # Try to save that progress without the failed policy step.
                         try:
                             await session.execute(update(Run).where(Run.id == run_id).values(
-                                steps=steps[:-1],
+                                steps=steps,
                                 prompt_tokens=totals.prompt_tokens,
                                 completion_tokens=totals.completion_tokens,
                             ))
@@ -196,6 +198,7 @@ async def run_agent(
                                            exc_info=True)
                             await session.rollback()
                     raise DecisionNotSaved(run_id if run_saved else None) from exc
+                steps.append(policy_step)
                 schedule_anchor_push(anchor)
                 run_saved = True
                 if not decision.allowed:

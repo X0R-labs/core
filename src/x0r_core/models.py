@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -13,6 +14,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -37,6 +39,11 @@ class Workspace(Base):
     plan: Mapped[str] = mapped_column(String(40), default="trial")
     monthly_token_quota: Mapped[int] = mapped_column(Integer, default=1_000_000)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    retention_days: Mapped[int | None] = mapped_column(
+        Integer, CheckConstraint("retention_days BETWEEN 1 AND 3650"),
+    )
+    hash_subjects: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     api_keys: Mapped[list[ApiKey]] = relationship(back_populates="workspace")
     documents: Mapped[list[Document]] = relationship(back_populates="workspace")
@@ -141,9 +148,9 @@ class Run(Base):
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
     agent_id: Mapped[str | None] = mapped_column(ForeignKey("agents.id"), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="pending")
-    input: Mapped[str] = mapped_column(Text, default="")
-    output: Mapped[str] = mapped_column(Text, default="")
-    steps: Mapped[list] = mapped_column(JSON, default=list)
+    input: Mapped[str | None] = mapped_column(Text, default="")
+    output: Mapped[str | None] = mapped_column(Text, default="")
+    steps: Mapped[list | None] = mapped_column(JSON, default=list)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
     completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
@@ -208,7 +215,7 @@ class DecisionAnchor(Base):
     legacy_rows: Mapped[int] = mapped_column(Integer)
     head_hash: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    kind: Mapped[str] = mapped_column(String(8))
+    kind: Mapped[str] = mapped_column(String(16))
     signature: Mapped[str] = mapped_column(String(64))
 
 

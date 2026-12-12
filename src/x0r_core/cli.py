@@ -12,8 +12,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import get_settings
 from .db import dispose_db, get_session_factory, init_db
-from .decision_chain import push_anchor, read_anchors, verify_workspace, write_anchor
-from .models import Agent, ApiKey, EvalCase, EvalSuite, Workspace
+from .decision_chain import (
+    purge_workspace,
+    push_anchor,
+    read_anchors,
+    verify_workspace,
+    write_anchor,
+)
+from .models import Agent, ApiKey, EvalCase, EvalSuite, Workspace, utcnow
 from .security import generate_key
 from .services import ingest as ingest_service
 
@@ -157,6 +163,38 @@ def anchor_log(
         raise typer.Exit(1) from exc
 
 
+@app.command("purge-log")
+def purge_log(workspace: str | None = typer.Option(None, "--workspace")) -> None:
+    """Purge expired decisions and clear run content under each workspace's retention policy."""
+    async def run() -> None:
+        try:
+            await init_db()
+            now = utcnow()
+            failed = False
+            async with get_session_factory()() as session:
+                for workspace_id in await _log_workspaces(session, workspace):
+                    try:
+                        decisions, runs = await purge_workspace(session, workspace_id, now)
+                        await session.commit()
+                    except Exception as exc:
+                        await session.rollback()
+                        typer.echo(f"{workspace_id}: {exc}", err=True)
+                        failed = True
+                        continue
+                    typer.echo(f"{workspace_id}: {decisions} decision(s) deleted, "
+                               f"{runs} run(s) redacted.")
+            if failed:
+                raise typer.Exit(1)
+        finally:
+            await dispose_db()
+
+    try:
+        asyncio.run(run())
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+
+
 @app.command("verify-log")
 def verify_log(
     workspace: str | None = typer.Option(None, "--workspace"),
@@ -181,6 +219,7 @@ def verify_log(
                     count, signed = await verify_workspace(
                         session, workspace_id, external.get(workspace_id),
                     )
+                    await session.commit()
                     status = "anchor verified" if signed else "no verified anchor"
                     typer.echo(f"{workspace_id}: {count} hashed row(s), {status}.")
                 if not ids:

@@ -1,16 +1,15 @@
 # Phase 4 plan: connectors, shared policy, trustworthy log
 
-4a through 4e are done. 4f through 4h are planned. This plan breaks
+4a through 4f are done. 4g and 4h are planned. This plan breaks
 phase 4 of [GATEWAY-PLAN.md](GATEWAY-PLAN.md) into pieces that can land as separate pull
 requests.
 
 ## Where we are
 
-The guard runs inside Core's agent loop and inside your app through `wrap()`. Both
-use the same checks and can share a TOML policy and decision log. Signed caller
-tokens are ready for the connectors. The next steps are to check calls from MCP and
-LiteLLM, make edits to the decision log detectable, and give admins control over keys
-and visibility into app access.
+The guard checks tool calls in Core's agent loop, in apps using `wrap()`, and in
+the MCP and LiteLLM connectors. They can share a TOML policy and a hash-chained
+decision log. Workspaces can redact caller subjects and set a retention period.
+Key control and app access inventory are planned.
 
 ## The pieces, in order
 
@@ -33,7 +32,7 @@ flowchart LR
 | 4c (done) | MCP guard proxy | Checks at the moment a tool actually runs. Works with any MCP client | M |
 | 4d | LiteLLM connector (done) | For teams that already route through LiteLLM | S |
 | 4e (done) | Hash-chained decision log | Makes edits and deletions detectable | S |
-| 4f | Retention and redaction | What buyers ask about once the log holds real data | S |
+| 4f (done) | Retention and redaction | What buyers ask about once the log holds real data | S |
 | 4g | Key control | Uses the LiteLLM gateway and MCP proxy to check calls from managed devices | M |
 | 4h | AI access inventory | Shows which AI apps can reach company data and lets admins revoke access | L |
 
@@ -208,21 +207,20 @@ rows, and tail deletions covered by a signed anchor. Detecting a full rewrite re
 an independently stored anchor covering the rewritten history, supplied with `--anchor`
 from an exported file or a webhook copy. Concurrent writers still produce one valid chain.
 
-### 4f. Retention and redaction
+### 4f. Retention and redaction (implemented)
 
 - Per-workspace retention in days. In one transaction, the purge deletes old rows and
   writes a signed checkpoint anchor (the last deleted hash), so either both happen or
   neither does, and the chain still verifies from the checkpoint.
-- Retention and redaction cover run history too: `runs.input`, `runs.output` and
-  `runs.steps` hold prompts, results and tool arguments, so they're purged or redacted on
-  the same schedule as the decisions they belong to.
-- Redaction options: store `caller_subject` hashed (with a workspace salt) instead of
-  plain, and drop custom reason text that could carry data.
+- For expired, finished runs, the purge clears `runs.input`, `runs.output`, `runs.steps`
+  and `runs.error`.
+- Subject redaction hashes `caller_subject` with a workspace key derived from
+  `X0R_SUBJECT_KEY` and drops custom reason text that could carry data.
 - Argument values are still never stored in the decision log. That doesn't change.
 
-Done when: the purge keeps `verify-log` passing even if it's interrupted, no run history
-older than the retention period remains, and hashed subjects still let you find "all
-decisions for user X" when you know X.
+After an interrupted purge, `verify-log` still passes. A completed purge clears the
+content of expired, finished runs. Filtering by the original subject finds that
+caller's retained decisions, including hashed entries.
 
 ### 4g. Key control
 

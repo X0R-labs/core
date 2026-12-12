@@ -64,7 +64,7 @@ See the [Phase 4 plan](docs/PHASE-4-PLAN.md).
   caller tokens and a security-demo scenario)
 - [x] 4d. [LiteLLM connector](docs/GETTING-STARTED.md#teams-using-litellm)
 - [x] 4e. [Hash-chained decision log](docs/GETTING-STARTED.md#checking-the-decision-log)
-- [ ] 4f. Retention and redaction (planned)
+- [x] 4f. [Retention and redaction](docs/GETTING-STARTED.md#retention-and-redaction)
 - [ ] 4g. Key control (planned)
 - [ ] 4h. AI access inventory (planned)
 
