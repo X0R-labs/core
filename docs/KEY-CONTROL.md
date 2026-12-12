@@ -4,7 +4,10 @@
 
 Keep provider credentials in LiteLLM. Configure its PostgreSQL database and spend
 logs, enable the X0R guardrail, and set `X0R_REQUIRE_KEY_OWNER=true` on the gateway.
-Keep key creation and metadata updates under administrator control.
+X0R trusts `x0r_owner` and `x0r_attributes` in key metadata as the caller's identity.
+Anyone who can create a key or edit its metadata can claim any owner, so only
+administrators should be able to call `/key/generate` or `/key/update`. Don't give
+users self-service key creation.
 See [Teams using LiteLLM](GETTING-STARTED.md#teams-using-litellm).
 
 From an admin shell, set `GATEWAY` to the HTTPS gateway origin and issue a virtual key.
