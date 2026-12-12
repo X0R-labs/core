@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import logging
 import os
+import re
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -13,7 +15,15 @@ from typing import Any
 from fastapi import HTTPException
 from litellm import ModelResponse
 from litellm.integrations.custom_guardrail import CustomGuardrail
-from x0r_guard.identity import CallerTokenError, token_key_id, verify_caller
+from litellm.proxy._types import UserAPIKeyAuth
+from x0r_guard import Caller
+from x0r_guard.identity import (
+    CallerTokenError,
+    normalize_attributes,
+    normalize_subject,
+    token_key_id,
+    verify_caller,
+)
 from x0r_guard.sdk import (
     DecisionNotRecorded,
     DecisionRecord,
@@ -27,7 +37,8 @@ from x0r_guard.sink import core_sink
 
 from .mcp import caller_key as decode_caller_key
 
-_SNAPSHOT = "x0r_guard_tools"
+_SNAPSHOT = "x0r_guard_snapshot"
+logger = logging.getLogger(__name__)
 
 
 # Checking and saving every decision for one reply must finish in this many seconds,
@@ -52,7 +63,7 @@ class X0RGuardrail(CustomGuardrail):
         self, *, policy_file: str | None = None, on_denied: str | None = None,
         caller_key: str | None = None, audience: str | None = None,
         decision_log: str | None = None, core_url: str | None = None,
-        api_key: str | None = None, **kwargs: Any,
+        api_key: str | None = None, require_key_owner: bool | None = None, **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         policy_file = policy_file or os.getenv("X0R_POLICY_FILE")
@@ -65,6 +76,14 @@ class X0RGuardrail(CustomGuardrail):
         key = caller_key or os.getenv("X0R_CALLER_KEY")
         self.caller_key = decode_caller_key(key) if key else None
         self.audience = audience or os.getenv("X0R_CALLER_AUDIENCE", "litellm")
+        if require_key_owner is None:
+            setting = os.getenv("X0R_REQUIRE_KEY_OWNER", "false").strip().lower()
+            if setting not in {"true", "false"}:
+                raise ValueError("X0R_REQUIRE_KEY_OWNER must be true or false")
+            require_key_owner = setting == "true"
+        if not isinstance(require_key_owner, bool):
+            raise ValueError("require_key_owner must be a boolean")
+        self.require_key_owner = require_key_owner
         log = decision_log or os.getenv("X0R_DECISION_LOG")
         self.decision_log = Path(log) if log else None
         url = core_url or os.getenv("X0R_CORE_URL")
@@ -82,7 +101,50 @@ class X0RGuardrail(CustomGuardrail):
         if self.core is not None:
             self.core(record)
 
+    def _request_caller(
+        self, key: UserAPIKeyAuth | None, headers: dict,
+    ) -> tuple[Caller | None, str | None]:
+        metadata = key.metadata if key is not None else {}
+        if not isinstance(metadata, dict):
+            raise HTTPException(403, "invalid key owner metadata")
+        owner = None
+        if "x0r_owner" in metadata:
+            try:
+                owner = Caller(
+                    normalize_subject(metadata["x0r_owner"]),
+                    normalize_attributes(metadata.get("x0r_attributes", {})),
+                )
+            except ValueError:
+                raise HTTPException(403, "invalid key owner metadata") from None
+        elif self.require_key_owner:
+            raise HTTPException(403, "key owner is required")
+
+        for name, token in headers.items():
+            if name.lower() == "x-x0r-caller":
+                try:
+                    keys = {token_key_id(token): self.caller_key} if self.caller_key else {}
+                    caller = verify_caller(token, keys=keys, audience=self.audience)
+                except CallerTokenError as exc:
+                    if owner is None:
+                        return None, exc.reason
+                    raise HTTPException(403, exc.reason) from None
+                if owner is not None and caller.subject != owner.subject:
+                    raise HTTPException(403, "caller does not match the key owner")
+                return caller, None
+        return owner, None
+
     async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
+        request = data.get("proxy_server_request") or {}
+        try:
+            caller, caller_error = self._request_caller(
+                user_api_key_dict, request.get("headers") or {},
+            )
+        except HTTPException as exc:
+            alias = user_api_key_dict.key_alias if user_api_key_dict else None
+            digest = user_api_key_dict.token if user_api_key_dict else None
+            prefix = digest[:12] if re.fullmatch("[0-9a-f]{64}", digest or "") else "unknown"
+            logger.warning("Refused request for LiteLLM key %r: %s", alias or prefix, exc.detail)
+            raise
         if call_type in _NO_TOOL_CALLS:
             return None
         if call_type not in {"completion", "acompletion"}:
@@ -105,7 +167,11 @@ class X0RGuardrail(CustomGuardrail):
         except UnguardedCall as exc:
             raise HTTPException(400, str(exc)) from None
         # LiteLLM carries proxy_server_request through the model call as request metadata.
-        data.setdefault("proxy_server_request", {})[_SNAPSHOT] = tools
+        data.setdefault("proxy_server_request", {})[_SNAPSHOT] = {
+            "tools": tools,
+            "caller": asdict(caller) if caller else None,
+            "caller_error": caller_error,
+        }
         return data
 
     def runs_post_call_deployment_hook(self, request_data):
@@ -121,21 +187,16 @@ class X0RGuardrail(CustomGuardrail):
             return response
         if not isinstance(response, ModelResponse):
             raise HTTPException(500, "X0R guardrail can't check this reply type; it was withheld")
-        offered = _offered_tools(request[_SNAPSHOT], self.policy.rules)
-        headers = request.get("headers") or {}
+        snapshot = request[_SNAPSHOT]
+        offered = _offered_tools(snapshot["tools"], self.policy.rules)
+        identity = snapshot["caller"]
         caller = None
-        caller_error = None
-        for name, token in headers.items():
-            if name.lower() == "x-x0r-caller":
-                try:
-                    keys = {token_key_id(token): self.caller_key} if self.caller_key else {}
-                    caller = verify_caller(token, keys=keys, audience=self.audience)
-                except CallerTokenError as exc:
-                    caller_error = exc.reason
-                break
+        if identity is not None:
+            caller = Caller(identity["subject"], normalize_attributes(identity["attributes"]))
         try:
             return await asyncio.wait_for(asyncio.to_thread(
-                check_reply, response, caller, offered, self.policy, caller_error=caller_error,
+                check_reply, response, caller, offered, self.policy,
+                caller_error=snapshot["caller_error"],
             ), CHECK_TIMEOUT)
         except (ToolCallDenied, UnguardedCall) as exc:
             raise HTTPException(400, str(exc)) from None
