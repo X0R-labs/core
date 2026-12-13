@@ -17,7 +17,6 @@ import re
 import sys
 
 import httpx
-from openai import OpenAI
 
 from x0r_core.guard import Caller, DecisionRecord, HookContext, Policy, ToolCallDenied, wrap
 
@@ -145,6 +144,8 @@ def ask(client, text: str) -> None:
 
 
 def main() -> None:
+    from openai import OpenAI
+
     live = "--live" in sys.argv
     inner = OpenAI() if live else OpenAI(api_key="offline", base_url="http://demo.local/v1",
                                          http_client=fake_model())

@@ -54,6 +54,10 @@ Issues = "https://github.com/X0R-labs/core/issues"
 [tool.hatch.build.targets.wheel]
 packages = ["src/x0r_core"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"examples/sdk_wrapper.py" = "x0r_core/_story_examples/sdk_wrapper.py"
+"examples/policy.toml" = "x0r_core/_story_examples/policy.toml"
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
