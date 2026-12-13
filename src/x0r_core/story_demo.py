@@ -38,11 +38,17 @@ def run_isolated(as_json: bool) -> int:
         X0R_PROVIDER="mock", X0R_DATABASE_URL="sqlite+aiosqlite:///story.db",
         X0R_ANCHOR_KEY=urlsafe_b64encode(token_bytes(32)).decode("ascii"),
     )
-    command = [sys.executable, "-I", "-B", "-m", "x0r_core.story_demo"]
+    # -E and -P ignore PYTHON* settings and the working directory, but keep user-site
+    # packages so a per-user install still works.
+    command = [sys.executable, "-E", "-P", "-B", "-m", "x0r_core.story_demo"]
     if as_json:
         command.append("--json")
-    with tempfile.TemporaryDirectory(prefix="x0r-story-demo-") as directory:
-        return subprocess.run(command, cwd=directory, env=env, check=False).returncode
+    try:
+        with tempfile.TemporaryDirectory(prefix="x0r-story-demo-") as directory:
+            return subprocess.run(command, cwd=directory, env=env, check=False).returncode
+    except OSError as exc:
+        print(f"story-demo: could not start: {exc}", file=sys.stderr)
+        return 1
 
 
 def _support_example():

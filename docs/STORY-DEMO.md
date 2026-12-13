@@ -19,4 +19,6 @@ SQLite database and anchor file when it exits.
    then reports the exact changed row.
 
 The demo uses a mock model and synthetic orders and provides no audit assurance.
-To detect rewrites or deletions reliably, keep a signed anchor outside the database.
+To detect rewrites or deletions reliably, keep a signed anchor outside the database
+and check against it with `x0r verify-log --anchor anchor.json`. Without `--anchor`,
+`verify-log` only checks anchors stored in the database, which a rewrite can remove.
