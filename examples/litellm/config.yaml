@@ -6,6 +6,8 @@ model_list:
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
+  # Set DATABASE_URL for virtual keys and per-key spend logs.
+  disable_spend_logs: false
 
 guardrails:
   - guardrail_name: x0r-tool-calls
@@ -14,3 +16,5 @@ guardrails:
       mode: [pre_call, post_call]
       default_on: true
       on_denied: raise
+      # Issue keys at /key/generate with metadata such as {"x0r_owner": "user-42"}.
+      # Set X0R_REQUIRE_KEY_OWNER=true on the gateway to refuse ownerless keys.

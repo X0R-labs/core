@@ -85,6 +85,11 @@ def _utf8(value: str, what: str) -> None:
         raise ValueError(f"{what} must be valid Unicode") from None
 
 
+def normalize_subject(subject: object) -> str:
+    """Check the subject of a signed caller or gateway key owner."""
+    return _clean_text(subject, MAX_SUBJECT, "subject")
+
+
 def normalize_attributes(attributes: Mapping[str, Any]) -> dict[str, str | tuple[str, ...]]:
     """Check caller attributes and return them as strings or tuples of strings."""
     if not isinstance(attributes, Mapping):
@@ -147,7 +152,7 @@ def sign_caller(
     attrs = normalize_attributes(caller.attributes)
     payload = {
         "kid": _key_id(key_id),
-        "sub": _clean_text(caller.subject, MAX_SUBJECT, "subject"),
+        "sub": normalize_subject(caller.subject),
         "attrs": {k: list(v) if isinstance(v, tuple) else v for k, v in attrs.items()},
         "aud": _clean_text(audience, 200, "audience"),
         "iat": issued,
@@ -246,7 +251,7 @@ def verify_caller(
     if current >= exp + CLOCK_LEEWAY_SECONDS:
         raise CallerTokenError("caller_expired", "caller token has expired")
     try:
-        subject = _clean_text(payload["sub"], MAX_SUBJECT, "subject")
+        subject = normalize_subject(payload["sub"])
         attributes = normalize_attributes(payload["attrs"])
     except ValueError as exc:
         raise _malformed(str(exc)) from exc

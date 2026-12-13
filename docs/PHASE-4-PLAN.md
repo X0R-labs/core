@@ -1,6 +1,6 @@
 # Phase 4 plan: connectors, shared policy, trustworthy log
 
-4a through 4f are done. 4g and 4h are planned. This plan breaks
+4a through 4g are done. 4h is planned. This plan breaks
 phase 4 of [GATEWAY-PLAN.md](GATEWAY-PLAN.md) into pieces that can land as separate pull
 requests.
 
@@ -9,7 +9,7 @@ requests.
 The guard checks tool calls in Core's agent loop, in apps using `wrap()`, and in
 the MCP and LiteLLM connectors. They can share a TOML policy and a hash-chained
 decision log. Workspaces can redact caller subjects and set a retention period.
-Key control and app access inventory are planned.
+LiteLLM virtual keys can bind each tool decision to a key owner. App access inventory is planned.
 
 ## The pieces, in order
 
@@ -33,7 +33,7 @@ flowchart LR
 | 4d | LiteLLM connector (done) | For teams that already route through LiteLLM | S |
 | 4e (done) | Hash-chained decision log | Makes edits and deletions detectable | S |
 | 4f (done) | Retention and redaction | What buyers ask about once the log holds real data | S |
-| 4g | Key control | Uses the LiteLLM gateway and MCP proxy to check calls from managed devices | M |
+| 4g (done) | Key control | Uses the LiteLLM gateway and MCP proxy to check calls from managed devices | M |
 | 4h | AI access inventory | Shows which AI apps can reach company data and lets admins revoke access | L |
 
 4a and 4b come first because both connectors need them. 4e and 4f don't depend on the
@@ -222,23 +222,16 @@ After an interrupted purge, `verify-log` still passes. A completed purge clears 
 content of expired, finished runs. Filtering by the original subject finds that
 caller's retained decisions, including hashed entries.
 
-### 4g. Key control
+### 4g. Key control (implemented)
 
 Depends on 4d (LiteLLM connector) and 4c (MCP guard proxy).
 
-- Bind each X0R key to one owner, a person or service. The gateway uses that owner
-  as the caller or accepts a signed caller token whose subject matches the owner.
-  Deny mismatches. Keep the provider keys in the LiteLLM gateway, log every gateway
-  call against its X0R key, and check tool calls against policy.
-- Include a short setup guide. Block direct provider API access from laptops with an
-  egress firewall or secure web gateway, and allow the gateway to reach those APIs.
-  Use managed DNS as an extra layer because direct IP connections and DNS-over-HTTPS
-  can bypass DNS filtering. Push managed settings so laptops send model calls through
-  the gateway and MCP tool calls through the proxy.
-
-Done when: the gateway rejects caller mismatches, logs calls against their assigned
-keys, and blocks denied tool calls. The guide shows how to verify that direct provider
-API calls from a managed laptop are blocked.
+Bind each LiteLLM virtual key to a person or service with `x0r_owner` metadata.
+The guardrail accepts a signed caller token for that owner and rejects a mismatch
+before forwarding the request. Set `X0R_REQUIRE_KEY_OWNER=true` to require a binding.
+LiteLLM spend logs track gateway model calls per key. X0R records each tool decision
+against the owner. The [key control guide](KEY-CONTROL.md) covers gateway keys,
+managed egress, DNS, client settings and checks to run from a laptop.
 
 ### 4h. AI access inventory
 
@@ -259,6 +252,9 @@ from both platforms using read-only access. In the second release, an admin can 
 a grant and verify the result in the inventory.
 
 ## What X0R does not cover
+
+The connectors check calls that pass through them. IT enforces gateway routing
+on managed devices with network controls and managed client settings.
 
 X0R can't block actions in browser chat apps such as ChatGPT web before they happen.
 Use the enterprise plan, allow only the company workspace, and review its audit logs.

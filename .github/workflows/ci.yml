@@ -113,6 +113,6 @@ jobs:
         run: pip install -e packages/x0r-guard -e ".[dev,litellm]" "litellm==${{ matrix.litellm }}"
 
       - name: Test
-        run: pytest -q tests/test_litellm_guardrail.py
+        run: pytest -q tests/test_litellm_guardrail.py tests/test_key_control.py
         env:
           LITELLM_LOCAL_MODEL_COST_MAP: "True"

@@ -26,14 +26,14 @@ ROOT = b"test root key".ljust(32, b"!")
 KEY = audience_key(ROOT, "litellm")
 
 
-@pytest.fixture
-def setup(tmp_path, monkeypatch):
+@pytest.fixture(name="setup")
+def guardrail_setup(tmp_path, monkeypatch):
     policy = tmp_path / "policy.toml"
     policy.write_bytes(RULE_POLICY)
     log = tmp_path / "decisions.jsonl"
     for name in (
         "POLICY_FILE", "DECISION_LOG", "CORE_URL", "API_KEY", "ON_DENIED",
-        "CALLER_KEY", "CALLER_AUDIENCE",
+        "CALLER_KEY", "CALLER_AUDIENCE", "REQUIRE_KEY_OWNER",
     ):
         monkeypatch.delenv(f"X0R_{name}", raising=False)
     monkeypatch.setenv("X0R_POLICY_FILE", str(policy))
@@ -65,15 +65,15 @@ def schema_for_call(call):
     return tool_spec(function["name"], properties)
 
 
-async def checked_reply(guard, *calls, token=None):
+async def checked_reply(guard, *calls, token=None, key=None):
     headers = {"X-X0R-Caller": token} if token is not None else {}
     request = {
         "tools": [schema_for_call(call) for call in calls],
         "proxy_server_request": {"headers": headers},
     }
-    await guard.async_pre_call_hook(None, None, request, "acompletion")
+    await guard.async_pre_call_hook(key, None, request, "acompletion")
     response = ModelResponse(**_reply(*calls))
-    return await guard.async_post_call_success_hook(request, None, response)
+    return await guard.async_post_call_success_hook(request, key, response)
 
 
 @pytest.mark.parametrize("tool,arguments,attrs,allowed,reason", POLICY_CASES)
