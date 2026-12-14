@@ -1,0 +1,42 @@
+{
+  "caller": "user-42",
+  "caller_verified": true,
+  "calls": [
+    {
+      "tool": "lookup_order",
+      "order_id": "A-1",
+      "allowed": true,
+      "reason": "granted",
+      "handler_calls": 1
+    },
+    {
+      "tool": "lookup_order",
+      "order_id": "B-9",
+      "allowed": false,
+      "reason": "rule_caller_owns",
+      "handler_calls": 0
+    },
+    {
+      "tool": "refund_order",
+      "order_id": "A-1",
+      "amount": 20,
+      "allowed": true,
+      "reason": "granted",
+      "handler_calls": 1
+    },
+    {
+      "tool": "refund_order",
+      "order_id": "A-2",
+      "amount": 500,
+      "allowed": false,
+      "reason": "rule_max",
+      "handler_calls": 0
+    }
+  ],
+  "log": {
+    "decisions": 4,
+    "verified": true,
+    "anchor_verified": true,
+    "tampered_row": 2
+  }
+}

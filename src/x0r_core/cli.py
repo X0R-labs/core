@@ -110,6 +110,14 @@ def security_demo() -> None:
     run_isolated()
 
 
+@app.command("story-demo")
+def story_demo(as_json: bool = typer.Option(False, "--json", help="Print stable JSON.")) -> None:
+    """Show signed callers, guarded tools, and decision log verification offline."""
+    from .story_demo import run_isolated
+
+    raise typer.Exit(run_isolated(as_json))
+
+
 async def _log_workspaces(session: AsyncSession, workspace: str | None) -> list[str]:
     query = select(Workspace.id).order_by(Workspace.id)
     if workspace is not None:

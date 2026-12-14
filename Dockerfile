@@ -12,6 +12,7 @@ RUN pip install ./packages/x0r-guard
 
 COPY pyproject.toml README.md ./
 COPY src ./src
+COPY examples/sdk_wrapper.py examples/policy.toml ./examples/
 
 RUN pip install --upgrade pip && pip install ".[postgres]"
 
