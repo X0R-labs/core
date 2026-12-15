@@ -74,7 +74,7 @@ See the [Phase 4 plan](docs/PHASE-4-PLAN.md).
 - [x] 4e. [Hash-chained decision log](docs/GETTING-STARTED.md#checking-the-decision-log)
 - [x] 4f. [Retention and redaction](docs/GETTING-STARTED.md#retention-and-redaction)
 - [x] 4g. [Key control](docs/KEY-CONTROL.md)
-- [ ] 4h. AI access inventory (planned)
+- [x] 4h. [Read-only AI access inventory](docs/ACCESS-INVENTORY.md) (revocation next)
 
 ## Docs
 

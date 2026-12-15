@@ -115,6 +115,22 @@ The `tool_call_id` filter accepts original IDs up to 4096 characters. For IDs ov
 200 characters, the log stores `sha256:` plus the hex digest of the full ID. The run
 transcript keeps the original ID.
 
+## Access inventory
+
+Use the same workspace key as for `GET /v1/policy/decisions`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| `GET` | `/v1/inventory` | Current grants from the last successful scan for each provider. Optional filters are `provider=microsoft\|google`, `ai=true\|false`, and `flagged=true\|false`. Returns a JSON array. |
+| `PUT` | `/v1/inventory/tags/{app_id}` | Send `{"tag":"ai"}`, `{"tag":"approved"}`, or `{"tag":"blocked"}`. Replaces the current tag for this app ID in the workspace and returns `app_id` and `tag`. |
+
+Each grant includes app identity, publisher information when available, grant
+kind, coverage and user, scopes or role names, AI classification, the workspace
+tag, flags with `code` and `reason`, and `first_seen` and `last_seen` as UTC
+timestamps. Microsoft grants include the resource API. Google OAuth grants
+include `native_app` and `anonymous` when supplied. Run scans with the CLI.
+See [setup and flag meanings](ACCESS-INVENTORY.md).
+
 ## Evals
 
 | Method | Path | Notes |

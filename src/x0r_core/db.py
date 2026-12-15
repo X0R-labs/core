@@ -150,6 +150,7 @@ async def init_db() -> None:
         elif conn.dialect.name == "sqlite":
             # Serialize startup upgrades and include table alterations in the transaction.
             await conn.exec_driver_sql("BEGIN IMMEDIATE")
+        # Create new tables, including inventory tables, on existing databases too.
         await conn.run_sync(Base.metadata.create_all)
         if conn.dialect.name != "postgresql":
             await conn.run_sync(_add_missing_columns)

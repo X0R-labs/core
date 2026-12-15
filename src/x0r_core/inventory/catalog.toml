@@ -1,0 +1,84 @@
+# Add exact client IDs only when a public vendor document lists them. Include its URL.
+# Use exact publisher names for other entries. Never match by OAuth display name.
+
+[[vendors]]
+name = "Anthropic"
+microsoft_ids = [
+    "08ad6f98-a4f8-4635-bb8d-f1a3044760f0",
+    "07c030f6-5743-41b7-ba00-0a6e85f37c17",
+]
+publishers = ["Anthropic", "Anthropic, PBC", "Anthropic PBC"]
+source = "https://support.claude.com/en/articles/12542951-set-up-the-microsoft-365-connector"
+
+[[vendors]]
+# The source page lists no client ID or publisher name. Confirm these publisher
+# names against a real tenant before relying on them.
+name = "OpenAI"
+publishers = ["OpenAI", "OpenAI, L.L.C.", "OpenAI, LLC", "OpenAI OpCo, LLC"]
+source = "https://help.openai.com/en/articles/12143177-sharepoint-app-and-setup-in-chatgpt"
+
+[[vendors]]
+name = "Notion"
+google_ids = ["69206789846-avkmfeq0epeducrkoutjo361r8p5h103.apps.googleusercontent.com"]
+source = "https://www.notion.com/en-gb/help/connect-your-agents-to-google-drive"
+
+[flags.broad_mail]
+reason = "Broad access to mailbox contents."
+microsoft = [
+    "Mail.Read", "Mail.ReadWrite", "Mail.Read.Shared", "Mail.ReadWrite.Shared",
+    "Mail-Advanced.ReadWrite", "Mail-Advanced.ReadWrite.Shared",
+    "MailboxItem.Read", "MailboxItem.ReadWrite", "MailboxItem.Read.All",
+    "MailboxItem.ReadWrite.All", "full_access_as_app", "EWS.AccessAsUser.All",
+]
+google = [
+    "https://mail.google.com/",
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/gmail.imap_admin",
+]
+
+[flags.broad_files]
+reason = "Broad access to Drive, OneDrive, or SharePoint files."
+microsoft = [
+    "Files.Read", "Files.ReadWrite", "Files.Read.All", "Files.ReadWrite.All",
+    "Sites.Read.All", "Sites.ReadWrite.All", "Sites.Manage.All", "Sites.FullControl.All",
+]
+google = [
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/drive.readonly",
+]
+
+[flags.directory_admin]
+reason = "Access to directory data or administrative operations."
+microsoft = [
+    "User.ReadBasic.All", "User.Read.All", "User.ReadWrite.All",
+    "Group.Read.All", "Group.ReadWrite.All", "Application.Read.All",
+    "Application.ReadWrite.All", "Application.ReadWrite.OwnedBy",
+    "Policy.Read.All", "DelegatedPermissionGrant.ReadWrite.All",
+    "AppRoleAssignment.ReadWrite.All",
+]
+microsoft_prefixes = [
+    "Directory.", "RoleManagement.", "AdministrativeUnit.", "Domain.", "Policy.ReadWrite.",
+    "GroupMember.", "AuditLog.", "DeviceManagement", "User-PasswordProfile.",
+]
+google_prefixes = [
+    "https://www.googleapis.com/auth/admin.",
+    "https://www.googleapis.com/auth/cloud-identity.",
+]
+
+[flags.tenant_wide]
+reason = "The grant applies at tenant scope."
+
+[flags.app_only_sensitive]
+reason = "The app can access mail, files, or directory data without a signed-in user."
+microsoft = ["Exchange.ManageAsApp"]
+microsoft_prefixes = [
+    "Mail.", "Mail-", "Mailbox", "Files.", "Sites.", "Application.", "User.", "User-",
+    "Group.", "GroupMember.",
+]
+
+[flags.unresolved_permission]
+reason = "Graph returned a role ID without a permission name."
+
+[flags.blocked]
+reason = "A workspace admin tagged the app as blocked."

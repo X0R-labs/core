@@ -80,8 +80,10 @@ from ..services import evals as eval_service
 from ..services import ingest as ingest_service
 from ..services import retrieval
 from ..services import usage as usage_service
+from .inventory import router as inventory_router
 
 router = APIRouter(prefix="/v1")
+router.include_router(inventory_router)
 
 
 def _decision_not_saved_error(exc: agent_service.DecisionNotSaved) -> HTTPException:
