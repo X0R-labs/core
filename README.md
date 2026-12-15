@@ -58,6 +58,8 @@ For a local SQLite demo, run `pip install -e packages/x0r-guard -e ".[dev]"`, th
 
 ## See it work
 
+The [X0R Core page](https://x0r-labs.github.io/site/product.html) walks through the features and the samples below with diagrams and charts.
+
 Run `x0r story-demo` to see signed caller identity, guarded support tools, and decision log tamper detection in one offline run. See the [story demo guide](docs/STORY-DEMO.md) and the [case sample](docs/CASE-SAMPLE.md) built from it.
 
 Run `x0r security-demo` after installing. It runs offline with no API keys and shows the same tool request blocked under one rule and allowed under another, with proof the blocked tool never ran. See the [demo guide](docs/SECURITY-REVIEW-DEMO.md) and a [sample review](docs/SAMPLE-SECURITY-REVIEW.md).

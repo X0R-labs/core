@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 from typing import Annotated
 
@@ -15,6 +16,7 @@ app = typer.Typer(help="Inventory Google Workspace and Microsoft 365 access.", n
 WorkspaceOption = Annotated[
     str | None, typer.Option("--workspace", envvar="X0R_INVENTORY_WORKSPACE"),
 ]
+_TERMINAL_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 async def _run(requested: str | None, action) -> None:
@@ -70,11 +72,16 @@ def list_inventory(
 ) -> None:
     """Show current grants for a workspace."""
     async def action(workspace_id: str) -> None:
+        grants = []
+        offset: int | None = 0
         async with get_session_factory()() as session:
-            grants = await list_grants(
-                session, workspace_id, ai=True if ai_only else None,
-                flagged=True if flagged else None,
-            )
+            while offset is not None:
+                page = await list_grants(
+                    session, workspace_id, ai=True if ai_only else None,
+                    flagged=True if flagged else None, offset=offset,
+                )
+                grants.extend(page.grants)
+                offset = page.next_offset
         if as_json:
             typer.echo(json.dumps([grant.model_dump(mode="json") for grant in grants], indent=2))
             return
@@ -92,7 +99,7 @@ def list_inventory(
                 grant.resource or grant.resource_id or "-", " ".join(grant.scopes) or "-",
                 "ai" if grant.is_ai else "-", grant.tag or "-", flags,
             )
-            typer.echo("\t".join(fields))
+            typer.echo("\t".join(_TERMINAL_CONTROLS.sub("", field) for field in fields))
 
     _command(workspace, action)
 

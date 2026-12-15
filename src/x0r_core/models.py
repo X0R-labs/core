@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -261,6 +262,7 @@ class InventoryScan(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("inv_"))
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"))
     provider: Mapped[str] = mapped_column(String(16))
+    sequence: Mapped[int] = mapped_column(BigInteger, server_default="0")
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(16))

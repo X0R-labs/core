@@ -1,22 +1,28 @@
 import asyncio
 import os
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
 from pydantic import BaseModel, ConfigDict, field_validator
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import get_session_factory
-from ..models import InventoryGrant, InventoryScan, InventoryTag, Workspace, utcnow
+from ..models import InventoryGrant, InventoryScan, InventoryTag, Workspace, new_id, utcnow
 from . import Coverage, Grant, InventoryError, Kind, Provider, Tag
 from .catalog import classify
 from .google import GoogleProvider, domain_wide_grants
 from .microsoft import MicrosoftProvider
+
+DEFAULT_GRANT_LIMIT = 100
+MAX_GRANT_LIMIT = 1000
+MAX_GRANT_OFFSET = 2**63 - 1
+STALE_SCAN_AGE = timedelta(hours=1)
 
 
 class GrantOut(BaseModel):
@@ -48,6 +54,11 @@ class GrantOut(BaseModel):
         return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
+class GrantPage(BaseModel):
+    grants: list[GrantOut]
+    next_offset: int | None
+
+
 async def workspace_id(session: AsyncSession, requested: str | None) -> str:
     if requested is not None:
         if await session.get(Workspace, requested) is None:
@@ -72,7 +83,10 @@ async def _lock_inventory(session: AsyncSession, workspace: str) -> None:
 async def list_grants(
     session: AsyncSession, workspace: str, *, provider: Provider | None = None,
     ai: bool | None = None, flagged: bool | None = None,
-) -> list[GrantOut]:
+    limit: int = DEFAULT_GRANT_LIMIT, offset: int = 0,
+) -> GrantPage:
+    if not 1 <= limit <= MAX_GRANT_LIMIT or not 0 <= offset <= MAX_GRANT_OFFSET:
+        raise ValueError("Invalid inventory limit or offset")
     query = (
         select(InventoryGrant, InventoryTag.tag)
         .outerjoin(InventoryTag, (InventoryTag.workspace_id == InventoryGrant.workspace_id)
@@ -87,10 +101,14 @@ async def list_grants(
         query = query.where(InventoryGrant.is_ai.is_(ai))
     if flagged is not None:
         query = query.where((func.json_array_length(InventoryGrant.flags) > 0).is_(flagged))
-    return [
-        GrantOut.model_validate(grant).model_copy(update={"tag": Tag(tag) if tag else None})
-        for grant, tag in await session.execute(query)
-    ]
+    rows = (await session.execute(query.limit(limit + 1).offset(offset))).all()
+    return GrantPage(
+        grants=[
+            GrantOut.model_validate(grant).model_copy(update={"tag": Tag(tag) if tag else None})
+            for grant, tag in rows[:limit]
+        ],
+        next_offset=offset + limit if len(rows) > limit else None,
+    )
 
 
 async def set_tag(session: AsyncSession, workspace: str, app_id: str, tag: Tag) -> None:
@@ -132,7 +150,7 @@ async def _publish(
 ) -> None:
     newer = await session.scalar(select(InventoryScan.id).where(
         InventoryScan.workspace_id == scan.workspace_id, InventoryScan.provider == scan.provider,
-        InventoryScan.status == "success", InventoryScan.started_at > scan.started_at,
+        InventoryScan.status == "success", InventoryScan.sequence > scan.sequence,
     ).limit(1))
     if newer is not None:
         scan.status = "superseded"
@@ -170,37 +188,61 @@ async def _publish(
     scan.status = "success"
 
 
+async def _start_scan(scan_id: str, workspace: str, provider: Provider) -> None:
+    async with get_session_factory()() as session:
+        await _lock_inventory(session, workspace)
+        now = utcnow()
+        scope = (InventoryScan.workspace_id == workspace, InventoryScan.provider == provider)
+        await session.execute(update(InventoryScan).where(
+            *scope, InventoryScan.status == "running",
+            InventoryScan.started_at < now - STALE_SCAN_AGE,
+        ).values(status="failed", error="Scan was still running after 1 hour", finished_at=now))
+        # Allocate under the same database lock used to publish snapshots.
+        sequence = select(func.coalesce(func.max(InventoryScan.sequence), 0) + 1).where(*scope)
+        session.add(InventoryScan(
+            id=scan_id, workspace_id=workspace, provider=provider, status="running",
+            started_at=now, sequence=sequence.scalar_subquery(),
+        ))
+        await session.commit()
+
+
+async def _fail_scan(scan_id: str, error: str) -> InventoryScan:
+    async with get_session_factory()() as session:
+        await session.execute(update(InventoryScan).where(
+            InventoryScan.id == scan_id, InventoryScan.status == "running",
+        ).values(status="failed", error=error, finished_at=utcnow()))
+        scan = await session.get_one(InventoryScan, scan_id)
+        await session.commit()
+        return scan
+
+
 async def scan_inventory(
     workspace: str, provider: Provider, fetch: Callable[[], list[Grant]], *,
     replace_dwd: bool = False,
 ) -> InventoryScan:
-    factory = get_session_factory()
-    async with factory() as session:
-        scan = InventoryScan(workspace_id=workspace, provider=provider, status="running")
-        session.add(scan)
-        await session.commit()
-        scan_id = scan.id
-
+    scan_id = new_id("inv_")
     try:
-        incoming = await asyncio.to_thread(fetch)
-        if len({grant.key for grant in incoming}) != len(incoming):
-            raise InventoryError("Provider returned duplicate grant IDs")
-        async with factory() as session:
-            await _lock_inventory(session, workspace)
-            scan = await session.get_one(InventoryScan, scan_id)
-            scan.finished_at = utcnow()
-            await _publish(session, scan, incoming, replace_dwd)
-            await session.commit()
-            return scan
-    except InventoryError as exc:
-        error = str(exc)
-    except (ValueError, TypeError, AttributeError, KeyError):
-        error = "Provider returned invalid inventory data"
-    except SQLAlchemyError:
-        error = "Could not save the inventory snapshot"
-
-    async with factory() as session:
-        scan = await session.get_one(InventoryScan, scan_id)
-        scan.status, scan.error, scan.finished_at = "failed", error, utcnow()
-        await session.commit()
-        return scan
+        await _start_scan(scan_id, workspace, provider)
+        try:
+            incoming = await asyncio.to_thread(fetch)
+            if len({grant.key for grant in incoming}) != len(incoming):
+                raise InventoryError("Provider returned duplicate grant IDs")
+            async with get_session_factory()() as session:
+                await _lock_inventory(session, workspace)
+                scan = await session.get_one(InventoryScan, scan_id)
+                if scan.status == "running":
+                    scan.finished_at = utcnow()
+                    await _publish(session, scan, incoming, replace_dwd)
+                    await session.commit()
+                return scan
+        except InventoryError as exc:
+            error = str(exc)
+        except (ValueError, TypeError, AttributeError, KeyError):
+            error = "Provider returned invalid inventory data"
+        except SQLAlchemyError:
+            error = "Could not save the inventory snapshot"
+        return await _fail_scan(scan_id, error)
+    except BaseException:
+        with suppress(SQLAlchemyError):
+            await _fail_scan(scan_id, "Scan interrupted")
+        raise

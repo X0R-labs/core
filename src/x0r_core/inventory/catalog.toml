@@ -60,6 +60,10 @@ microsoft = [
 microsoft_prefixes = [
     "Directory.", "RoleManagement.", "AdministrativeUnit.", "Domain.", "Policy.ReadWrite.",
     "GroupMember.", "AuditLog.", "DeviceManagement", "User-PasswordProfile.",
+    "EntitlementManagement.", "PrivilegedAccess.", "PrivilegedAssignmentSchedule.",
+    "PrivilegedEligibilitySchedule.", "RoleAssignmentSchedule.", "RoleEligibilitySchedule.",
+    "RoleManagementPolicy.", "IdentityRiskyUser.", "IdentityProvider.", "Organization.ReadWrite.",
+    "Synchronization.", "UserAuthenticationMethod.",
 ]
 google_prefixes = [
     "https://www.googleapis.com/auth/admin.",
@@ -71,6 +75,7 @@ reason = "The grant applies at tenant scope."
 
 [flags.app_only_sensitive]
 reason = "The app can access mail, files, or directory data without a signed-in user."
+# Application grants also inherit sensitivity from the mail, files, and directory rules above.
 microsoft = ["Exchange.ManageAsApp"]
 microsoft_prefixes = [
     "Mail.", "Mail-", "Mailbox", "Files.", "Sites.", "Application.", "User.", "User-",

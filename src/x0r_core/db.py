@@ -40,6 +40,7 @@ async def get_session() -> AsyncIterator[AsyncSession]:
 _ADDED_COLUMNS = {
     "workspaces": ("retention_days", "hash_subjects"),
     "decision_anchors": ("legacy_rows",),
+    "inventory_scans": ("sequence",),
     "policy_decisions": (
         "tool_call_id", "caller_subject", "policy_digest", "policy_revision",
         "source", "decision_key", "decided_at", "prev_hash", "row_hash",
@@ -82,7 +83,7 @@ def _add_missing_columns(sync_conn) -> None:
             if name in present:
                 continue
             column = f"{name} {table.c[name].type.compile(dialect=sync_conn.dialect)}"
-            if table_name == "workspaces":
+            if table_name in ("workspaces", "inventory_scans"):
                 column = str(CreateColumn(table.c[name]).compile(dialect=sync_conn.dialect)).strip()
 
             if postgres:

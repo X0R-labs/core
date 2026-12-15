@@ -121,8 +121,13 @@ Use the same workspace key as for `GET /v1/policy/decisions`.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| `GET` | `/v1/inventory` | Current grants from the last successful scan for each provider. Optional filters are `provider=microsoft\|google`, `ai=true\|false`, and `flagged=true\|false`. Returns a JSON array. |
+| `GET` | `/v1/inventory` | Current grants from the last successful scan for each provider. Optional filters are `provider=microsoft\|google`, `ai=true\|false`, and `flagged=true\|false`. |
 | `PUT` | `/v1/inventory/tags/{app_id}` | Send `{"tag":"ai"}`, `{"tag":"approved"}`, or `{"tag":"blocked"}`. Replaces the current tag for this app ID in the workspace and returns `app_id` and `tag`. |
+
+The response contains a `grants` array and a `next_offset` field. The `limit` defaults
+to 100 and accepts values from 1 to 1000. The `offset` defaults to 0. Pass
+`next_offset` as `offset` with the same filters to fetch the next page. A
+`next_offset` of `null` marks the last page. The CLI lists all pages automatically.
 
 Each grant includes app identity, publisher information when available, grant
 kind, coverage and user, scopes or role names, AI classification, the workspace
