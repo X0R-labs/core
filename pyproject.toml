@@ -36,6 +36,7 @@ dependencies = [
 [project.optional-dependencies]
 litellm = ["litellm>=1.110.4,<1.112"]  # the versions CI tests
 postgres = ["asyncpg>=0.29.0"]
+inventory = ["google-auth>=2.30,<3"]
 dev = [
     "pytest>=8.2.0",
     "pytest-asyncio>=0.23.0",

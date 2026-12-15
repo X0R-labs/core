@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -252,3 +253,56 @@ class EvalCase(Base):
     last_output: Mapped[str] = mapped_column(Text, default="")
     score: Mapped[float | None] = mapped_column(nullable=True)
     passed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+
+
+class InventoryScan(Base):
+    __tablename__ = "inventory_scans"
+    __table_args__ = (Index("ix_inventory_scans_workspace_provider", "workspace_id", "provider"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("inv_"))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"))
+    provider: Mapped[str] = mapped_column(String(16))
+    sequence: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(16))
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+class InventoryGrant(Base):
+    __tablename__ = "inventory_grants"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "provider", "grant_key"),
+        Index("ix_inventory_grants_workspace_app", "workspace_id", "app_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("grt_"))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"))
+    provider: Mapped[str] = mapped_column(String(16))
+    grant_key: Mapped[str] = mapped_column(String(512))
+    app_id: Mapped[str] = mapped_column(String(255))
+    app_name: Mapped[str] = mapped_column(Text)
+    publisher: Mapped[str | None] = mapped_column(Text)
+    verified_publisher: Mapped[str | None] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(16))
+    coverage: Mapped[str] = mapped_column(String(8))
+    user: Mapped[str | None] = mapped_column(Text)
+    resource: Mapped[str | None] = mapped_column(Text)
+    resource_id: Mapped[str | None] = mapped_column(String(255))
+    native_app: Mapped[bool | None] = mapped_column(Boolean)
+    anonymous: Mapped[bool | None] = mapped_column(Boolean)
+    scopes: Mapped[list[str]] = mapped_column(JSON)
+    is_ai: Mapped[bool] = mapped_column(Boolean)
+    flags: Mapped[list[dict[str, str]]] = mapped_column(JSON)
+    active: Mapped[bool] = mapped_column(Boolean)
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class InventoryTag(Base):
+    __tablename__ = "inventory_tags"
+    __table_args__ = (CheckConstraint("tag IN ('ai', 'approved', 'blocked')"),)
+
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), primary_key=True)
+    app_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    tag: Mapped[str] = mapped_column(String(8))

@@ -19,6 +19,7 @@ from .decision_chain import (
     verify_workspace,
     write_anchor,
 )
+from .inventory.cli import app as inventory_app
 from .models import Agent, ApiKey, EvalCase, EvalSuite, Workspace, utcnow
 from .security import generate_key
 from .services import ingest as ingest_service
@@ -28,6 +29,8 @@ app = typer.Typer(
     help="X0R Core — self-hosted AI agent backend.",
     no_args_is_help=True,
 )
+
+app.add_typer(inventory_app, name="inventory")
 
 
 @app.command("mcp-proxy")

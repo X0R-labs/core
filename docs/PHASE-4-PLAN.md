@@ -1,6 +1,6 @@
 # Phase 4 plan: connectors, shared policy, trustworthy log
 
-4a through 4g are done. 4h is planned. This plan breaks
+4a through 4g and the read-only release of 4h are done. This plan breaks
 phase 4 of [GATEWAY-PLAN.md](GATEWAY-PLAN.md) into pieces that can land as separate pull
 requests.
 
@@ -9,7 +9,8 @@ requests.
 The guard checks tool calls in Core's agent loop, in apps using `wrap()`, and in
 the MCP and LiteLLM connectors. They can share a TOML policy and a hash-chained
 decision log. Workspaces can redact caller subjects and set a retention period.
-LiteLLM virtual keys can bind each tool decision to a key owner. App access inventory is planned.
+LiteLLM virtual keys can bind each tool decision to a key owner. The
+[access inventory](ACCESS-INVENTORY.md) lists Microsoft 365 and Google Workspace grants.
 
 ## The pieces, in order
 
@@ -235,21 +236,14 @@ managed egress, DNS, client settings and checks to run from a laptop.
 
 ### 4h. AI access inventory
 
-- Start with read-only access to Google Workspace and Microsoft 365 admin APIs.
-  Inventory per-user delegated grants and app-only or tenant-wide access, including
-  Microsoft 365 application permissions and app role assignments, and Google
-  Workspace domain-wide delegation. Show which users or tenants the grants cover
-  and what access they give.
-- Identify AI apps with a maintained list of known AI vendors and app IDs, plus
-  admin tags. Show the inventory alongside the decision log. Flag any app with
-  broad scopes, even if it is absent from the list. This includes full Drive or
-  mail read-write access and admin scopes.
-- Add revocation after the read-only inventory ships. Let an admin revoke a grant
-  through the provider's admin API and see its updated status in the inventory.
+The [read-only release](ACCESS-INVENTORY.md) lists per-user grants, Microsoft 365
+tenant-wide consent and application permissions, and Google Workspace domain-wide
+delegation imported from CSV. It shows coverage, scopes, and flag reasons alongside
+the decision log under the same workspace API. A vendor catalog and workspace
+tags identify AI apps. Broad permissions are flagged for all apps.
 
-Done when: admins can see delegated and tenant-wide access, scopes, and policy flags
-from both platforms using read-only access. In the second release, an admin can revoke
-a grant and verify the result in the inventory.
+Next, add revocation through the provider admin APIs and show the updated grant
+status in the inventory.
 
 ## What X0R does not cover
 
